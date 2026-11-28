@@ -161,4 +161,9 @@ export const STRINGS = {
   'probes.set.saved': { fr: 'Réglages enregistrés', en: 'Settings saved' },
   'probes.urlGrist': { fr: 'Adresse de la probe : elle contient le dépôt et vos règles. Quand vous changez les règles, copiez-la de nouveau dans les probes.', en: 'Probe address: it holds the drop point and your rules. When you change the rules, copy it again into the probes.' },
   'probes.urlNeedForm': { fr: 'Enregistrez d’abord le lien du formulaire : sans lui, la probe n’a nulle part où déposer sa fiche.', en: 'Save the form link first: without it, the probe has nowhere to send its record.' },
+  'probes.set.formAuto': { fr: 'Créer et publier le formulaire', en: 'Create and publish the form' },
+  'probes.set.formAutoHelp': { fr: 'Le widget crée dans ce document la page du formulaire sur la table Fiches, la publie et remplit le lien ci-dessous.', en: 'The widget creates the form page on the Fiches table in this document, publishes it and fills the link below.' },
+  'probes.set.formAutoDone': { fr: 'Formulaire créé et publié : le lien est rempli.', en: 'Form created and published: the link is filled in.' },
+  'probes.set.formAutoUnpublished': { fr: 'Formulaire créé, mais Grist ne l’a pas publié. Ouvrez-le, cliquez sur « Publier », puis collez son lien ci-dessous.', en: 'Form created, but Grist did not publish it. Open it, click “Publish”, then paste its link below.' },
+  'probes.set.formAutoFailed': { fr: 'Grist a refusé de créer le formulaire ({reason}). Ajoutez-le à la main : widget Formulaire sur la table Fiches avec les quatre champs, publiez-le et collez son lien ci-dessous.', en: 'Grist refused to create the form ({reason}). Add it by hand: a Form widget on the Fiches table with the four fields, publish it and paste its link below.' },
 };

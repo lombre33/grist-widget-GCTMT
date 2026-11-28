@@ -90,3 +90,21 @@ test('snapshot : première vue des alertes et filtre des champs de la probe', ()
   assert.equal(second.added.length, 0); assert.equal(second.alerts[0].firstSeen, 'T1');
   assert.equal(mergedFiche(null), null);
 });
+
+test('createForm : crée la section, la publie et garde le lien et la clé', async () => {
+  const doc = makeFakeDoc();
+  const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a), getAccessToken: async () => ({ baseUrl: 'https://dsi.example/o/dsi/api/docs/docDSI' }) } } });
+  await b.prepare();
+  const r = await b.createForm();
+  assert.equal(r.published, true);
+  const snap = await b.load();
+  assert.equal(snap.settings.shareOrigin, 'https://dsi.example/o/dsi');
+  assert.match(snap.settings.shareKey, /^link/);
+  assert.match(snap.settings.formLink, /^https:\/\/dsi\.example\/o\/dsi\/forms\/link\d+\/\d+$/);
+});
+
+test('createForm : sans table Fiches, une erreur claire', async () => {
+  const doc = makeFakeDoc();
+  const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } } });
+  await assert.rejects(b.createForm(), /Fiches/);
+});

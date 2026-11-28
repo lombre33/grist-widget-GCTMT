@@ -13,7 +13,7 @@ const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 } })
 const problems = [];
 const watch = page => { page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()); }); page.on('pageerror', e => problems.push(e.message)); };
 
-const stub = `window.grist = { ready() {}, docApi: { fetchTable: n => window.__fetchTable(n), applyUserActions: a => window.__apply(a) } };`;
+const stub = `window.grist = { ready() {}, docApi: { fetchTable: n => window.__fetchTable(n), applyUserActions: a => window.__apply(a), getAccessToken: async () => ({ baseUrl: 'https://dsi.example/api/docs/docDSI' }) } };`;
 async function openConsole() {
   const page = await ctx.newPage(); watch(page);
   await page.exposeFunction('__fetchTable', n => doc.fetchTable(n));
@@ -28,12 +28,15 @@ async function openConsole() {
 const con = await openConsole();
 await con.getByText('pas encore préparé').waitFor();
 await con.getByRole('button', { name: 'Créer les tables' }).click();
-await con.locator('#s-api').fill('demo');
-await con.locator('#s-form').fill('https://dsi.example/forms/SHAREKEY/3');
-await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
+// Le widget crée et publie lui-même le formulaire : le lien se remplit seul.
+await con.getByText('Formulaire créé et publié').waitFor();
 await con.getByText('Dépôt reconnu : https://dsi.example').waitFor();
+assert.match(await con.locator('#s-form').inputValue(), /^https:\/\/dsi\.example\/forms\/link\d+\/\d+$/);
+await con.locator('#s-api').fill('demo');
+await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
+await con.getByText('Réglages enregistrés').waitFor();
 const probeUrl = await con.locator('.copy-row code').first().textContent();
-assert.match(probeUrl, /\/probe\/index\.html\?grist=https%3A%2F%2Fdsi\.example&share=SHAREKEY&policy=/);
+assert.match(probeUrl, /\/probe\/index\.html\?grist=https%3A%2F%2Fdsi\.example&share=link\d+&policy=/);
 console.log('console : tables créées, réglages enregistrés, adresse de la probe générée');
 
 // 2. La collecte (démonstration) remplit le document.
@@ -49,7 +52,7 @@ const scenario = makeScenario({ owner: true });
 await installMock(probe, scenario);
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'Content-Type', 'access-control-allow-methods': 'POST, OPTIONS' };
 let posts = 0;
-await probe.route('https://dsi.example/api/s/SHAREKEY/tables/Fiches/records', r => {
+await probe.route(/^https:\/\/dsi\.example\/api\/s\/link\d+\/tables\/Fiches\/records$/, r => {
   if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
   const { records } = JSON.parse(r.request().postData()); posts++;
   for (const rec of records) doc.submit('Fiches', rec.fields);

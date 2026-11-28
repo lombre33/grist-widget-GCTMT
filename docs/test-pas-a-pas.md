@@ -11,8 +11,8 @@ Prérequis : le dépôt est public et GitHub Pages est actif (Settings, Pages, b
 3. La console demande de préparer le document : cliquez sur **Créer les tables** (`Fiches`, `Politique`, `Alertes`, `Reglages`).
 4. Vue **Règles de sécurité** : renseignez l'**adresse du compte de service** (par exemple `inventaire@dsi.gouv.fr`, une adresse de test suffit pour l'instant), vérifiez les hôtes de confiance et les domaines internes, enregistrez.
 5. Vue **Probes**, « Réglages » : laissez l'instance vide pour l'instant (ou écrivez `demo` pour voir la console avec des documents fictifs : « Lancer la collecte »).
-6. Ajoutez une deuxième page avec un widget **Formulaire** sur la table `Fiches`, avec les quatre champs `DocId`, `Source`, `RecuLe`, `Fiche`. **Publiez** le formulaire et copiez son lien (`…/forms/…/…`).
-7. Collez ce lien dans « Lien du formulaire publié » et enregistrez. Vous devez lire « Dépôt reconnu : … ».
+6. Après « Créer les tables », le widget crée et publie lui-même le formulaire sur `Fiches` (une nouvelle page apparaît dans le document). Vous devez lire « Formulaire créé et publié : le lien est rempli » puis « Dépôt reconnu : … ». Si Grist refuse, le message le dit : ajoutez à la main un widget **Formulaire** sur `Fiches` (champs `DocId`, `Source`, `RecuLe`, `Fiche`), publiez-le et collez son lien. Notez le message exact.
+7. Cliquez sur « Enregistrer les réglages ».
 8. Notez l'**adresse de la probe** affichée plus bas : c'est celle de l'étape suivante.
 
 ## 2. Document B : la probe (5 minutes)

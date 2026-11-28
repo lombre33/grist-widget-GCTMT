@@ -29,6 +29,7 @@ Décision d'Antoine : la version DSI tourne sur un **Grist dédié**, pas sur un
 - La collecte par l'API se fait depuis le navigateur de la personne de la DSI. Risque connu : CORS de l'instance à inventorier. Repli : la variante serveur Node, gardée.
 - Les probes déposent leur fiche par un **formulaire publié** du Grist de la DSI, sans compte. Le serveur disparaît, la clé de partage du formulaire remplace `PROBE_SECRET`.
 - La politique voyage dans l'adresse de la probe (paramètre `policy`) : un changement de règle demande de recopier l'adresse. Piste : une page publiée du Grist de la DSI qui sert la politique.
+- Le widget crée et publie lui-même le formulaire de dépôt (`CreateViewSection` puis `shareOptions`), le collage du lien reste en repli. Non vérifié sur un vrai Grist.
 - La probe ne dépose que si sa fiche a changé ou une fois par jour : chaque dépôt ajoute une ligne.
 
 ## Backlog

@@ -308,13 +308,23 @@ function parseFormLink(link) {
   } catch { return null; }
 }
 
+async function autoForm() {
+  try {
+    const r = await backend.createForm();
+    S.settingsNote = t(r.published ? 'probes.set.formAutoDone' : 'probes.set.formAutoUnpublished');
+  } catch (e) {
+    S.settingsNote = t('probes.set.formAutoFailed', { reason: e.message || String(e) });
+  }
+  S.data = await backend.load(); render();
+}
+
 function gristSetupSections(d) {
   const st = d.settings || {};
   const out = [];
   if (d.setup?.missing.length) {
     out.push(h('section', { class: 'section' }, h('h2', {}, t('probes.prepare.title')),
       h('div', { class: 'card fields' }, h('p', { class: 'muted' }, t('probes.prepare.help')),
-        h('div', {}, h('button', { class: 'btn btn-primary', on: { click: async () => { S.data = await backend.prepare(); render(); } } }, icon('plus'), t('probes.prepare.do'))))));
+        h('div', {}, h('button', { class: 'btn btn-primary', on: { click: async () => { S.data = await backend.prepare(); render(); await autoForm(); } } }, icon('plus'), t('probes.prepare.do'))))));
     return out;
   }
   const apiUrl = h('input', { id: 's-api', type: 'text', spellcheck: 'false', autocomplete: 'off', value: st.gristUrl || '' });
@@ -332,7 +342,8 @@ function gristSetupSections(d) {
       h('div', { class: 'field' }, h('strong', {}, t('probes.set.apiTitle')), h('p', { class: 'help' }, t('probes.set.apiHelp'))),
       h('div', { class: 'field' }, h('label', { for: 's-api' }, t('probes.set.apiUrl')), apiUrl),
       h('div', { class: 'field' }, h('label', { for: 's-key' }, t('probes.set.apiKey')), apiKey),
-      h('div', { class: 'field' }, h('strong', {}, t('probes.set.formTitle')), h('p', { class: 'help' }, t('probes.set.formHelp'))),
+      h('div', { class: 'field' }, h('strong', {}, t('probes.set.formTitle')), h('p', { class: 'help' }, t('probes.set.formHelp')), h('p', { class: 'help' }, t('probes.set.formAutoHelp')),
+        h('div', {}, h('button', { class: 'btn', on: { click: autoForm } }, icon('wand'), t('probes.set.formAuto')))),
       h('div', { class: 'field' }, h('label', { for: 's-form' }, t('probes.set.formLink')), form,
         st.shareOrigin ? h('p', { class: 'help' }, icon('check', { size: 12 }), ' ', t('probes.set.formOk', { origin: st.shareOrigin })) : null),
       h('div', { class: 'save-bar' }, h('button', { class: 'btn btn-primary', on: { click: save } }, icon('check'), t('probes.set.save')), msg))));
