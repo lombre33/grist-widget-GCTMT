@@ -15,17 +15,26 @@ async function rest(fetchFn, base, token, route) {
 }
 
 export function docIdFromBase(baseUrl) {
-  const m = /\/docs\/([^/?#]+)/.exec(baseUrl || '');
+  // L'adresse de l'API est `…/o/<org>/api/docs/<id>` : l'organisation peut elle-même s'appeler « docs ».
+  const m = /\/api\/docs\/([^/?#]+)/.exec(baseUrl || '') || /\/docs\/([^/?#]+)\/?$/.exec(baseUrl || '');
   return m ? decodeURIComponent(m[1]) : null;
+}
+
+// Le jeton d'un widget porte l'identifiant complet du document ; l'adresse de l'API n'en garde qu'un préfixe (Grist y met l'identifiant court).
+export function docIdFromToken(token) {
+  try {
+    const payload = JSON.parse(atob(String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.docId === 'string' ? payload.docId : null;
+  } catch (error) { return null; }
 }
 
 // Rend { fiche, owner, docId, raw } où raw garde les lignes brutes des règles (pour planifier les règles du compte).
 export async function collect({ grist, fetchFn = fetch, now = () => new Date() }) {
   const errors = [];
   const table = name => grist.docApi.fetchTable(name).then(columnsToRecords);
-  const token = await attempt(errors, 'token', () => grist.docApi.getAccessToken({ readOnly: true }));
+  const token = await attempt(errors, 'token', () => grist.docApi.getAccessToken({ readOnly: false }));
   const base = token?.baseUrl || null;
-  const docId = docIdFromBase(base);
+  const docId = docIdFromToken(token?.token) || docIdFromBase(base);
 
   const [sections, views, gristTables, columns, resources, rules, shares] = await Promise.all([
     attempt(errors, 'widgets', () => table('_grist_Views_section')),
@@ -37,13 +46,16 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date() }
     attempt(errors, 'shares', () => table('_grist_Shares')),
   ]);
 
-  let viewAs = null, owner = false, states = null, webhooks = null;
+  let viewAs = null, owner = false, states = null, webhooks = null, snapshotAt = null;
   if (token) {
-    viewAs = await attempt([], 'access', () => rest(fetchFn, base, token.token, '/usersForViewAs'));
-    owner = Boolean(viewAs);
-    if (!owner) errors.push({ part: 'access', message: 'réservé aux propriétaires' });
+    // La liste des personnes (usersForViewAs) est refusée au jeton d'un widget sur Grist (403, constaté) : on ne l'appelle pas, la console l'obtient par le compte de service.
+    // Être propriétaire se voit autrement : /webhooks est réservé aux propriétaires et accepte le jeton.
+    webhooks = await attempt([], 'webhooks', () => rest(fetchFn, base, token.token, '/webhooks'));
+    owner = Boolean(webhooks);
     states = await attempt(errors, 'states', () => rest(fetchFn, base, token.token, '/states'));
-    if (owner) webhooks = await attempt([], 'webhooks', () => rest(fetchFn, base, token.token, '/webhooks'));
+    // La date de la dernière sauvegarde du document (sans stockage externe, l'instantané « current » en donne la date).
+    const snaps = await attempt([], 'snapshots', () => rest(fetchFn, base, token.token, '/snapshots'));
+    snapshotAt = (snaps?.snapshots || []).find(x => x.snapshotId === 'current')?.lastModified || null;
   }
 
   const columnCount = new Map();
@@ -68,7 +80,7 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date() }
   });
   fiche.probeVersion = PROBE_VERSION;
   fiche.viewerRole = owner ? 'owners' : null;
-  return { fiche, owner, docId, raw: { resources, rules } };
+  return { fiche, owner, docId, snapshotAt, raw: { resources, rules } };
 }
 
 // La date de dernière action : l'API ne donne que le numéro de l'action. On garde le dernier numéro vu et l'heure à laquelle il est apparu.

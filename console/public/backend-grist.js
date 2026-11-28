@@ -84,24 +84,28 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       if (actions.length) await apply(actions);
       return load();
     },
-    // Crée dans ce document le formulaire de dépôt sur la table Fiches (une page, avec ses champs) et le publie, puis garde son lien et sa clé de partage.
-    // Repose sur les actions CreateViewSection et sur shareOptions de Grist ; si l'une est refusée, l'erreur remonte et la personne colle le lien à la main.
+    // Crée dans ce document le formulaire de dépôt sur la table Fiches (une page, avec ses champs) et le publie.
+    // Les actions sont celles de l'éditeur de formulaires de Grist (FormView.ts) : une ligne dans _grist_Shares reliée à la page, puis shareOptions sur la section.
+    // La clé qui sert dans l'adresse du formulaire est attribuée par le serveur de Grist (pas par le document) et ne se lit que depuis la page de Grist : la personne copie le lien (Partager) et le colle ici.
     async createForm() {
       const tables = await table('_grist_Tables');
       const fiches = (tables || []).find(r => r.tableId === 'Fiches');
       if (!fiches) throw new Error('table Fiches absente');
       const created = await apply([['CreateViewSection', fiches.id, 0, 'form', null, null]]);
-      const sectionRef = created?.retValues?.[0]?.sectionRef;
+      const { sectionRef, viewRef } = created?.retValues?.[0] || {};
       if (!sectionRef) throw new Error('Grist n’a pas rendu la section du formulaire');
-      await apply([['UpdateRecord', '_grist_Views_section', sectionRef, { shareOptions: JSON.stringify({ publish: true, form: true }) }]]);
-      const sections = await table('_grist_Views_section');
-      const shares = await table('_grist_Shares');
-      const share = (shares || []).find(r => r.id === (sections || []).find(x => x.id === sectionRef)?.shareRef);
-      if (!share?.linkId) return { created: true, published: false };
-      const token = await grist.docApi.getAccessToken({ readOnly: true });
-      const origin = String(token.baseUrl).split('/api/docs/')[0];
-      await this.saveSettings({ shareOrigin: origin, shareKey: share.linkId, formLink: `${origin}/forms/${share.linkId}/${sectionRef}` });
-      return { created: true, published: true, formLink: `${origin}/forms/${share.linkId}/${sectionRef}` };
+      const pages = await table('_grist_Pages');
+      const page = (pages || []).find(r => r.viewRef === viewRef);
+      if (!page) throw new Error('page du formulaire introuvable');
+      const share = await apply([['AddRecord', '_grist_Shares', null, { linkId: globalThis.crypto.randomUUID(), options: JSON.stringify({ publish: true }) }]]);
+      const shareRef = share?.retValues?.[0];
+      if (!shareRef) throw new Error('Grist n’a pas rendu le partage');
+      await apply([
+        ['UpdateRecord', '_grist_Pages', page.id, { shareRef }],
+        ['UpdateRecord', '_grist_Views_section', sectionRef, { shareOptions: JSON.stringify({ form: true, publish: true }) }],
+        ['UpdateRecord', '_grist_Views', viewRef, { name: 'Dépôt des fiches' }],
+      ]);
+      return { created: true, published: true, needsLink: true, sectionRef };
     },
     async saveSettings(values) {
       const t = await readAll();

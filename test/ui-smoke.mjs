@@ -22,7 +22,7 @@ await page.getByText('Activer l’inventaire').click();
 await page.waitForFunction(() => window.__applied.length === 3);
 await page.getByText('Règles en place').waitFor();
 scenario.invited = 'viewers';
-await page.getByText('Vérifier l’invitation').click();
+await page.getByRole('button', { name: /J’ai invité le compte/ }).click();
 await page.getByText('Inventaire actif').waitFor();
 console.log('probe : installation de bout en bout ok');
 

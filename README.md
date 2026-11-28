@@ -37,7 +37,7 @@ npm run demo            # console de démonstration : http://localhost:8787
 
 - Maquette (écrans cibles, V2 compris) : <http://localhost:8787/maquette/index.html>
 - Console dans Grist : publiez le dépôt sur GitHub Pages, puis suivez le [guide](docs/guide-mise-en-oeuvre.md). L'adresse du widget est `…/console/public/widget.html`, celle de la probe `…/probe/index.html`.
-- Tests : `npm test` (sans dépendance) ; `npm run test:ui` rejoue la console et la probe dans Chromium contre un faux Grist (demande Playwright et `npm run demo` lancé).
+- Tests : `npm test` (sans dépendance) ; `npm run test:ui` rejoue la console et la probe dans Chromium contre un faux Grist (demande Playwright et `npm run demo` lancé) ; `npm run test:real` joue le scénario complet dans un **vrai Grist** (Docker) : voir `docs/tests.md`.
 
 ## Ce qui est dans le dépôt
 
@@ -53,6 +53,8 @@ npm run demo            # console de démonstration : http://localhost:8787
 
 ## Ce qui est testé, et ce qui ne l'est pas
 
-Testé : le moteur de règles, la construction des fiches, la collecte par l'API et par la probe (contre des réponses simulées), la console dans un faux document Grist (tables, collecte, politique, alertes ignorées, dépôt d'une probe), le serveur Node, et le tout dans Chromium.
+Testé en essais Node : le moteur de règles, la construction des fiches, la collecte par l'API et par la probe (réponses simulées), la console dans un faux document Grist, le serveur Node. Testé dans Chromium contre un faux Grist : les écrans de la console et de la probe.
 
-**Pas encore testé sur une vraie instance** (les cases de l'étape 2 de l'étude) : le format exact des actions qui créent les règles du compte, l'effet de la condition `rec.id > 0` sur la structure visible, la lecture des tables `_grist_*` par le compte lecteur, les routes `usersForViewAs` et `/states` avec le jeton d'un widget, le dépôt par formulaire publié (`POST /api/s/{clé}/tables/Fiches/records`) et l'appel de l'API de l'instance depuis le navigateur (CORS). Le guide dit comment le vérifier en dix minutes.
+**Testé dans un vrai Grist** (image Docker `gristlabs/grist`, vrai `grist-plugin-api.js`, `npm run test:real`) : chargement des deux widgets (politique de sécurité des pages), création des tables, création et publication du formulaire par le widget, dépôt de la fiche par la probe dans le Grist de la DSI (`POST /api/s/{clé}/tables/Fiches/records`), fiche sans aucune donnée, création des deux règles du compte (`rec.id > 0` accepté par Grist), collecte par l'API depuis le navigateur (CORS ouvert sur cette instance) et la probe listée dans la console.
+
+**Pas encore vérifié** : l'effet réel des deux règles sur un compte invité en lecteur (il faut un second utilisateur : étape 4.4 du pas à pas), le comportement d'une instance dont le CORS est fermé, un Grist hébergé (docs.getgrist.com ou instance DINUM : versions et réglages peuvent différer), et la lecture des personnes par la console avec la clé du compte de service.

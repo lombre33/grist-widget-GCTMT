@@ -2,7 +2,7 @@
 // Les tables de métadonnées sont celles d'un petit document ; applyUserActions sait ajouter des lignes (assez pour les règles du compte).
 export const BASE = 'http://localhost:8787/mockgrist/api/docs/docTest99';
 
-export function makeScenario({ owner = true, invited = null, widgets = 'risky' } = {}) {
+export function makeScenario({ owner = true, invited = null, widgets = 'risky', noPeople = false } = {}) {
   const custom = (url, access) => JSON.stringify({ url, access, widgetId: null, mode: 'url', widgetDef: { name: 'Widget', url } });
   const sections = {
     id: [1, 2, 3], parentKey: ['record', 'custom', 'custom'], parentId: [1, 2, 3], tableRef: [1, 1, 1], title: ['', 'Score IA', 'Calendrier'],
@@ -10,7 +10,7 @@ export function makeScenario({ owner = true, invited = null, widgets = 'risky' }
   };
   if (widgets === 'none') for (const k of Object.keys(sections)) sections[k] = sections[k].slice(0, 1);
   return {
-    owner, invited,
+    owner, invited, noPeople,
     tables: {
       _grist_Views_section: sections,
       _grist_Views: { id: [1, 2, 3], name: ['Candidats', 'Tri', 'Planning'] },
@@ -59,13 +59,14 @@ export async function installMock(page, scenario) {
     const route = url.pathname.split('docTest99')[1];
     const json = body => r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
     if (route === '/usersForViewAs') {
-      if (!state.owner) return r.fulfill({ status: 403, headers: { 'access-control-allow-origin': '*' }, body: '{}' });
+      if (!state.owner || state.noPeople) return r.fulfill({ status: 403, headers: { 'access-control-allow-origin': '*' }, body: '{}' });
       const users = [{ id: 1, email: 'julie.petit@rh.gouv.fr', name: 'Julie Petit', access: 'owners' }, { id: 2, email: 'stagiaire.ecole@gmail.com', name: 'Stagiaire', access: 'viewers' }];
       if (state.invited) users.push({ id: 3, email: 'inventaire@dsi.gouv.fr', name: 'Compte inventaire', access: state.invited });
       return json({ users, exampleUsers: [] });
     }
     if (route === '/states') return json({ states: [{ n: 41, h: 'abc41' }, { n: 40, h: 'abc40' }] });
-    if (route === '/webhooks') return json({ webhooks: [] });
+    if (route === '/webhooks') return state.owner ? json({ webhooks: [] }) : r.fulfill({ status: 403, headers: { 'access-control-allow-origin': '*' }, body: '{}' });
+    if (route === '/snapshots') return json({ snapshots: [{ snapshotId: 'current', lastModified: '2026-11-20T09:00:00.000Z' }] });
     return r.fulfill({ status: 404, body: '{}' });
   });
   return { state, posted };

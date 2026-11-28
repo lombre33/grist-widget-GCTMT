@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planBlindRules, blindRulesStatus, ruleFormulas, validAccountEmail, RULE_MARK } from '../probe/acl.js';
-import { collect, dateLastAction, docIdFromBase } from '../probe/collect.js';
+import { collect, dateLastAction, docIdFromBase, docIdFromToken } from '../probe/collect.js';
 
 const EMAIL = 'inventaire@dsi.gouv.fr';
 const defaults = { resources: [{ id: 1, tableId: '*', colIds: '*' }], rules: [{ id: 1, resource: 1, aclFormula: '', permissionsText: '+CRUDS', rulePos: 1 }] };
@@ -47,7 +47,15 @@ test('planBlindRules : ne complète que la règle manquante', () => {
   assert.equal(actions[0][3].permissionsText, '-R');
 });
 
-test('docIdFromBase', () => assert.equal(docIdFromBase('https://g.example/api/docs/abc123'), 'abc123'));
+test('docIdFromBase', () => {
+  assert.equal(docIdFromBase('https://g.example/api/docs/abc123'), 'abc123');
+  assert.equal(docIdFromBase('http://localhost:8484/o/docs/api/docs/abc123'), 'abc123', "l'organisation peut s'appeler docs");
+});
+test('docIdFromToken : l\'identifiant complet est dans le jeton', () => {
+  const jwt = `x.${Buffer.from(JSON.stringify({ docId: 'abcdefLONGid' })).toString('base64url')}.y`;
+  assert.equal(docIdFromToken(jwt), 'abcdefLONGid');
+  assert.equal(docIdFromToken('pas-un-jeton'), null);
+});
 
 test('dateLastAction : garde la date tant que le numéro ne change pas', () => {
   const a = dateLastAction(null, { n: 5, h: 'x' }, 'T1');
@@ -64,11 +72,12 @@ function fakeGrist(tables, { owner = true } = {}) {
     getDocName: async () => 'Mon document',
   } };
 }
-const fakeFetch = ({ owner }) => async url => {
+const fakeFetch = ({ owner, people = true }) => async url => {
   const route = new URL(url).pathname.split('/doc1')[1];
-  if (route === '/usersForViewAs') return owner ? { ok: true, json: async () => ({ users: [{ email: 'a@x.gouv.fr', access: 'owners' }], exampleUsers: [] }) } : { ok: false, status: 403 };
+  if (route === '/usersForViewAs') return owner && people ? { ok: true, json: async () => ({ users: [{ email: 'a@x.gouv.fr', access: 'owners' }], exampleUsers: [] }) } : { ok: false, status: 403 };
   if (route === '/states') return { ok: true, json: async () => ({ states: [{ n: 9, h: 'h9' }] }) };
-  if (route === '/webhooks') return { ok: true, json: async () => ({ webhooks: [] }) };
+  if (route === '/webhooks') return owner ? { ok: true, json: async () => ({ webhooks: [] }) } : { ok: false, status: 403 };
+  if (route === '/snapshots') return { ok: true, json: async () => ({ snapshots: [{ snapshotId: 'current', lastModified: '2026-11-20T09:00:00.000Z' }] }) };
   return { ok: false, status: 404 };
 };
 const meta = {
@@ -89,7 +98,7 @@ test('collect (propriétaire) : fiche complète et aucune table de données lue'
   assert.deepEqual(fiche.tables, [{ id: 'T', columns: 1 }]);
   assert.equal(fiche.widgets[0].host, 'gristlabs.github.io');
   assert.deepEqual(fiche.lastAction, { n: 9, h: 'h9' });
-  assert.equal(fiche.collectedBy, 'probe'); assert.equal(fiche.missing.length, 0);
+  assert.equal(fiche.collectedBy, 'probe'); assert.deepEqual(fiche.missing, ['access'], 'seule la liste des personnes manque : la console la lit');
 });
 
 test('collect (non propriétaire) : accès et règles manquants, le reste est là', async () => {
@@ -98,4 +107,12 @@ test('collect (non propriétaire) : accès et règles manquants, le reste est l�
   assert.equal(owner, false);
   assert.deepEqual(fiche.missing.sort(), ['access', 'acl']);
   assert.equal(fiche.widgets.length, 1);
+});
+
+test('collect : sur Grist, usersForViewAs est refusé au jeton mais le propriétaire se reconnaît à /webhooks', async () => {
+  const { fiche, owner, snapshotAt } = await collect({ grist: fakeGrist(meta), fetchFn: fakeFetch({ owner: true, people: false }) });
+  assert.equal(owner, true);
+  assert.ok(fiche.missing.includes('access'), 'la liste des personnes manque, la console la fournit');
+  assert.equal(fiche.acl.rules.length, 0);
+  assert.equal(snapshotAt, '2026-11-20T09:00:00.000Z');
 });

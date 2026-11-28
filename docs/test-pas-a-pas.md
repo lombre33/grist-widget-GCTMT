@@ -11,8 +11,8 @@ Prérequis : le dépôt est public et GitHub Pages est actif (Settings, Pages, b
 3. La console demande de préparer le document : cliquez sur **Créer les tables** (`Fiches`, `Politique`, `Alertes`, `Reglages`).
 4. Vue **Règles de sécurité** : renseignez l'**adresse du compte de service** (par exemple `inventaire@dsi.gouv.fr`, une adresse de test suffit pour l'instant), vérifiez les hôtes de confiance et les domaines internes, enregistrez.
 5. Vue **Probes**, « Réglages » : laissez l'instance vide pour l'instant (ou écrivez `demo` pour voir la console avec des documents fictifs : « Lancer la collecte »).
-6. Après « Créer les tables », le widget crée et publie lui-même le formulaire sur `Fiches` (une nouvelle page apparaît dans le document). Vous devez lire « Formulaire créé et publié : le lien est rempli » puis « Dépôt reconnu : … ». Si Grist refuse, le message le dit : ajoutez à la main un widget **Formulaire** sur `Fiches` (champs `DocId`, `Source`, `RecuLe`, `Fiche`), publiez-le et collez son lien. Notez le message exact.
-7. Cliquez sur « Enregistrer les réglages ».
+6. Après « Créer les tables », le widget crée et publie lui-même le formulaire sur `Fiches` (une nouvelle page apparaît dans le document). Vous devez lire « Formulaire créé et publié ». Si Grist refuse, le message le dit : notez-le.
+7. Sur cette page « Dépôt des fiches », cliquez sur **Partager**, copiez le **lien du formulaire**, revenez à la console (vue Probes), collez-le dans « Lien du formulaire », puis « Enregistrer les réglages » : vous lisez « Dépôt reconnu : … ». (Grist ne donne la clé du lien qu'à sa propre page, le widget ne peut pas la remplir seul.)
 8. Notez l'**adresse de la probe** affichée plus bas : c'est celle de l'étape suivante.
 
 ## 2. Document B : la probe (5 minutes)
@@ -26,7 +26,7 @@ Vous devez être **propriétaire** de B.
 ## 3. Vérifier le dépôt (2 minutes)
 
 1. Dans A, ouvrez la table `Fiches` : une ligne `Source = probe` avec le `DocId` de B et un JSON dans `Fiche` doit être apparue.
-2. Ouvrez la console (page 1) : B est dans « Documents », avec son widget existant (adresse, hôte, accès) et ses personnes. « Probes » indique « Documents avec une probe (1) ».
+2. Ouvrez la console (page 1) : B est dans « Documents », avec son widget existant (adresse, hôte, accès). Ses personnes n'apparaissent qu'après la collecte par l'API (étape 5). « Probes » indique « Documents avec une probe (1) ».
 3. Cherchez dans la colonne `Fiche` : il ne doit y avoir **que** des noms de tables, de pages, de widgets, des adresses e-mail et des règles, aucune donnée de B.
 
 Si la probe affiche **« Envoi impossible : HTTP … »** dans l'onglet Installation, notez le code : le formulaire n'accepte pas le dépôt par l'API, je corrige.
@@ -35,7 +35,7 @@ Si la probe affiche **« Envoi impossible : HTTP … »** dans l'onglet Installa
 
 1. Onglet **Installation**, étape 1 : cliquez sur **Activer l'inventaire**.
 2. Ouvrez les **Règles d'accès** de Grist (menu du document) : deux règles au mémo « Ground Control : compte d'inventaire » doivent exister. La première (lignes masquées) doit être **avant** la règle par défaut.
-3. Étape 2 : copiez l'adresse du compte, **Partager**, invitez-la en **Lecteur** (utilisez une adresse de test que vous contrôlez). Revenez dans la probe, « Vérifier l'invitation » : l'étape passe en vert et le bandeau devient « Inventaire actif ».
+3. Étape 2 : copiez l'adresse du compte, **Partager**, invitez-la en **Lecteur** (utilisez une adresse de test que vous contrôlez). Revenez dans la probe, cliquez sur « J'ai invité le compte » : l'étape passe en vert et le bandeau devient « Inventaire actif » (la probe ne lit pas la liste des personnes, c'est une déclaration).
 4. Connectez-vous avec le compte invité (ou « Voir en tant que » dans les règles d'accès) : les tables doivent apparaître **vides**, avec leurs colonnes.
 
 Si « Activer l'inventaire » affiche une erreur, copiez-la : elle vient de Grist et dit quel est le format attendu.

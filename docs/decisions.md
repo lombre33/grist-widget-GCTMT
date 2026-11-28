@@ -29,10 +29,13 @@ Décision d'Antoine : la version DSI tourne sur un **Grist dédié**, pas sur un
 - La collecte par l'API se fait depuis le navigateur de la personne de la DSI. Risque connu : CORS de l'instance à inventorier. Repli : la variante serveur Node, gardée.
 - Les probes déposent leur fiche par un **formulaire publié** du Grist de la DSI, sans compte. Le serveur disparaît, la clé de partage du formulaire remplace `PROBE_SECRET`.
 - La politique voyage dans l'adresse de la probe (paramètre `policy`) : un changement de règle demande de recopier l'adresse. Piste : une page publiée du Grist de la DSI qui sert la politique.
-- Le widget crée et publie lui-même le formulaire de dépôt (`CreateViewSection` puis `shareOptions`), le collage du lien reste en repli. Non vérifié sur un vrai Grist.
+- Le widget crée et publie lui-même le formulaire de dépôt (`CreateViewSection` sur la vue formulaire, `_grist_Shares`, `shareRef` de la page). **Vérifié sur un vrai Grist** (voir `tests.md`). Mais la clé du lien est tirée par le serveur (table `shares` de la base d'accueil), invisible depuis le widget : la personne copie le lien via « Partager » et le colle. Une première version qui comptait remplir le lien seule était fausse.
+- La probe ne lit pas les personnes du document : `usersForViewAs`, `/access` et la route du document sont refusés (403) au jeton d'un widget. Conséquences : propriétaire reconnu par `/webhooks` (réservé aux propriétaires), invitation du compte **déclarée** par la personne et confirmée par la console, alertes sur les personnes calculées côté console seulement. L'idée V2 « règles et alertes côté probe » vaut donc pour les widgets, tables, pages et règles d'accès, pas pour les personnes.
+- La probe garde son état (dépôts, invitation déclarée) dans les **options du widget** (`getOption/setOption`) : `localStorage` est refusé dans les cadres de widgets de Grist. Chaque écriture ajoute une action au document ; la probe n'écrit que si l'état change.
+- Date de dernière activité : l'instantané `current` de `/snapshots` donne `lastModified`, utilisé comme première observation.
 - La probe ne dépose que si sa fiche a changé ou une fois par jour : chaque dépôt ajoute une ligne.
 
-- Politique de sécurité des pages : `script-src` autorise `'unsafe-eval'` dans `widget.html` et `probe/index.html`, parce que `grist-plugin-api.js` (hébergé par Grist) appelle `eval`. Sans cela, `window.grist` n'existe pas (constaté au premier essai réel). Seules ces deux pages ont l'exception, la page du serveur Node reste stricte. Piste : héberger une copie du script sans `eval`.
+- Politique de sécurité des pages : `script-src` autorise `'unsafe-eval'` dans `widget.html` et `probe/index.html`, parce que `grist-plugin-api.js` (hébergé par Grist) appelle `eval`. Sans cela, `window.grist` n'existe pas (constaté au premier essai réel). `style-src` autorise aussi `'unsafe-inline'` (le script de Grist pose des styles en ligne). Seules ces deux pages ont l'exception, la page du serveur Node reste stricte. Piste : héberger une copie du script sans `eval`.
 
 ## Backlog
 

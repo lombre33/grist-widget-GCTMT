@@ -1,0 +1,170 @@
+// Essai réel : un vrai Grist (image Docker gristlabs/grist), le vrai grist-plugin-api.js, un vrai navigateur.
+// Prérequis : Docker, Playwright, et le serveur de fichiers de ce dépôt (npm run demo). Voir docs/tests.md.
+//   docker run -d --name grist-test -p 8484:8484 -e GRIST_SANDBOX_FLAVOR=unsandboxed -e GRIST_DEFAULT_EMAIL=antoine@test.gouv.fr \
+//     -e GRIST_ADMIN_EMAIL=antoine@test.gouv.fr -e GRIST_IN_SERVICE=true -e APP_HOME_URL=http://localhost:8484 gristlabs/grist:latest
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const GRIST = process.env.GRIST || 'http://localhost:8484';
+const FILES = process.env.GC_URL || 'http://localhost:8787';
+const step = msg => console.log(`✓ ${msg}`);
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 } });
+const SERVICE_ACCOUNT = 'inventaire@dsi.example';
+const problems = [];
+let current = null;
+const onFail = async e => { console.error(e.message); if (current) { await current.screenshot({ path: '/tmp/shots/real-fail.png' }).catch(() => {}); console.error('problèmes :', problems.join('\n')); } process.exit(1); };
+process.on('unhandledRejection', onFail); process.on('uncaughtException', onFail);
+const watch = page => {
+  page.on('pageerror', e => problems.push(`pageerror: ${e.message}`));
+  page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource.*(404|401)/.test(m.text())) problems.push(`console: ${m.text().slice(0, 160)} @ ${m.location().url}`); });
+};
+
+// Le vrai script du plugin, servi par ce Grist, à la place de docs.getgrist.com (inaccessible depuis l'environnement d'essai).
+const pluginSource = await (await fetch(`${GRIST}/grist-plugin-api.js`)).text();
+await ctx.route('https://docs.getgrist.com/grist-plugin-api.js', r => r.fulfill({ contentType: 'text/javascript', body: pluginSource }));
+
+// Connexion (utilisateur par défaut du Grist d'essai), puis une clé API pour piloter par REST.
+const login = await ctx.newPage();
+await login.goto(`${GRIST}/login`); await login.waitForTimeout(1500);
+const apiKey = await login.evaluate(async g => {
+  const call = (method, body) => fetch(`${g}/api/profile/apikey`, { method, headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' }, body }).then(r => r.text());
+  const existing = (await call('GET')).replace(/"/g, '');
+  return existing && !existing.startsWith('{') ? existing : (await call('POST', '{}')).replace(/"/g, '');
+}, GRIST);
+assert.ok(apiKey.length > 10, 'clé API');
+await login.close();
+const api = async (path, { method = 'GET', body } = {}) => {
+  const res = await fetch(`${GRIST}/api${path}`, { method, headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${await res.text()}`);
+  return res.json();
+};
+const orgs = await api('/orgs'); const org = orgs[0];
+const [ws] = await api(`/orgs/${org.id}/workspaces`);
+step(`connecté, org ${org.domain}, espace ${ws.name}`);
+
+async function newDoc(name, { widgets }) {
+  const docId = await api(`/workspaces/${ws.id}/docs`, { method: 'POST', body: { name } });
+  await api(`/docs/${docId}/apply`, { method: 'POST', body: [['AddTable', 'Notes', [{ id: 'Titre', type: 'Text' }, { id: 'Texte', type: 'Text' }]]] });
+  await api(`/docs/${docId}/tables/Notes/records`, { method: 'POST', body: { records: [{ fields: { Titre: 'Secret', Texte: 'donnée confidentielle' } }] } });
+  const tables = (await api(`/docs/${docId}/tables/_grist_Tables/records`)).records;
+  const tableRef = tables.find(t => t.fields.tableId === 'Notes').id;
+  let viewRef = 0;
+  for (const w of widgets) {
+    // Tous les widgets sur la même page : le premier crée la page, les suivants s'y ajoutent.
+    const res = await api(`/docs/${docId}/apply`, { method: 'POST', body: [['CreateViewSection', tableRef, viewRef, 'custom', null, null]] });
+    const sectionRef = res.retValues[0].sectionRef; viewRef = res.retValues[0].viewRef;
+    const options = JSON.stringify({ customView: JSON.stringify({ mode: 'url', url: w.url, access: w.access, pluginId: '', sectionId: '' }) });
+    await api(`/docs/${docId}/apply`, { method: 'POST', body: [['UpdateRecord', '_grist_Views_section', sectionRef, { title: w.title, options }]] });
+  }
+  return { docId, viewRef };
+}
+// Les visites guidées de Grist (une fenêtre par-dessus la page) bloquent les clics : on les ferme.
+async function dismissTours(p) {
+  for (let i = 0; i < 6; i++) {
+    const close = p.locator('[class*="tour"], [class*="Tour"]').locator('svg, [class*="close"]').first();
+    if (await p.keyboard.press('Escape').then(() => false)) break;
+    await p.waitForTimeout(200);
+    if (!(await p.getByRole('button', { name: 'Next' }).count())) break;
+    await p.getByRole('button', { name: 'Next' }).click({ timeout: 2000 }).catch(() => {});
+  }
+}
+const docUrl = ({ docId, viewRef }) => `${GRIST}/o/${org.domain}/doc/${docId}/p/${viewRef}`;
+
+// 1. Le Grist dédié de la DSI : la console.
+const dsi = await newDoc('Supervision DSI', { widgets: [{ title: 'Ground Control', url: `${FILES}/console/public/widget.html`, access: 'full' }] });
+const page = await ctx.newPage(); watch(page); current = page;
+await page.addInitScript(() => { try { localStorage.setItem('gc_lang', 'fr'); } catch {} });
+await page.goto(docUrl(dsi));
+await page.waitForTimeout(1500); await dismissTours(page);
+const con = page.frameLocator('iframe').first();
+await con.getByText('pas encore préparé').waitFor({ timeout: 30000 });
+step('console chargée dans un vrai Grist (le vrai grist-plugin-api.js, la politique de sécurité passe)');
+await con.getByRole('button', { name: 'Créer les tables' }).click();
+await Promise.race([con.getByText('Formulaire créé et publié').waitFor({ timeout: 30000 }), con.getByText('Grist a refusé de créer le formulaire').waitFor({ timeout: 30000 }).then(async () => { throw new Error(`formulaire : ${await con.locator('.help, .muted').allTextContents()}`); })]);
+step('tables créées, formulaire créé et publié par le widget');
+// Grist n'attribue la clé du lien qu'à sa propre page : on fait ce que fait la personne (Partager, copier le lien).
+const share = (await api(`/docs/${dsi.docId}/tables/_grist_Shares/records`)).records.at(-1);
+const formSection = (await api(`/docs/${dsi.docId}/tables/_grist_Views_section/records`)).records.find(r => r.fields.parentKey === 'form');
+const remote = await page.evaluate(linkId => window.gristDocPageModel.gristDoc.get().docComm.getShare(linkId), share.fields.linkId);
+assert.ok(remote?.key, 'Grist connaît le partage (clé attribuée par le serveur)');
+const formLink = `${GRIST}/o/${org.domain}/forms/${remote.key}/${formSection.id}`;
+console.log('  lien du formulaire :', formLink);
+await con.locator('#s-form').fill(formLink);
+
+await con.locator('#s-api').fill(GRIST); await con.locator('#s-key').fill(apiKey);
+await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
+await con.getByText('Réglages enregistrés').waitFor();
+// Le compte d'inventaire se règle dans « Règles de sécurité » : l'adresse de la probe le porte.
+await con.getByRole('button', { name: /Règles de sécurité/ }).click();
+await con.locator('#r-dsi').fill(SERVICE_ACCOUNT);
+await con.getByRole('button', { name: 'Enregistrer' }).first().click();
+await con.getByRole('button', { name: /Probes/ }).click();
+const probeUrl = (await con.locator('.copy-row code').first().textContent()).trim();
+assert.match(probeUrl, /probe\/index\.html\?grist=/);
+console.log('  adresse de la probe :', probeUrl.slice(0, 110) + '…');
+
+// 2. Un document existant, avec un autre widget, et la probe.
+const other = await newDoc('Document agent', { widgets: [
+  { title: 'Score IA', url: 'http://scoring.exemple-startup.io/widget', access: 'full' },
+  { title: 'Major Tom', url: probeUrl.replace(/^https?:\/\/[^/]+/, FILES), access: 'full' },
+] });
+const agent = await ctx.newPage(); watch(agent); current = agent;
+agent.on('request', r => { if (r.url().includes('usersForViewAs') && !globalThis.__viewAs) { globalThis.__viewAs = r.url(); console.log('  usersForViewAs :', r.url().slice(0, 100)); } });
+agent.on('response', async r => { if (r.url().includes('/api/s/')) console.log('  dépôt :', r.status(), r.url().slice(0, 100)); });
+await agent.addInitScript(() => { try { localStorage.setItem('gc_lang', 'fr'); } catch {} });
+await agent.goto(docUrl(other));
+const probe = agent.frameLocator('iframe').nth(1);
+await probe.getByText('Alertes (').waitFor({ timeout: 30000 });
+step('probe chargée dans un vrai Grist');
+await probe.getByText('Alertes (').click();
+await probe.getByText('Widget en HTTP').first().waitFor({ timeout: 20000 });
+step('probe : alertes affichées (widget en HTTP détecté dans le vrai document)');
+
+// 3. Le dépôt dans le Grist de la DSI.
+let deposit = null;
+for (let i = 0; i < 20 && !deposit; i++) {
+  const rows = (await api(`/docs/${dsi.docId}/tables/Fiches/records`)).records.filter(r => r.fields.Source === 'probe');
+  deposit = rows[0]; if (!deposit) await new Promise(r => setTimeout(r, 1000));
+}
+if (!deposit) {
+  await probe.getByText('Installation').click();
+  console.log('--- ce que dit la probe ---\n' + (await probe.locator('body').innerText()).slice(-500));
+}
+assert.ok(deposit, 'la probe a déposé sa fiche dans Fiches');
+const fiche = JSON.parse(deposit.fields.Fiche);
+assert.equal(fiche.docId, other.docId);
+assert.ok(fiche.widgets.some(w => w.host === 'scoring.exemple-startup.io' && w.access === 'full'), 'le widget existant est dans la fiche');
+assert.ok(!deposit.fields.Fiche.includes('confidentielle'), 'aucune donnée dans la fiche');
+step(`fiche déposée dans le Grist de la DSI : ${fiche.widgets.length} widgets, ${fiche.tables.length} table(s), pas de donnée`);
+
+// 4. Les règles du compte d'inventaire, créées par la probe.
+await probe.getByText('Installation').click();
+await probe.getByRole('button', { name: 'Activer l’inventaire' }).click();
+await probe.getByText('Règles en place').waitFor({ timeout: 20000 });
+const rules = (await api(`/docs/${other.docId}/tables/_grist_ACLRules/records`)).records.filter(r => r.fields.memo?.startsWith('Ground Control'));
+assert.equal(rules.length, 2);
+console.log('  règles créées :', rules.map(r => `${r.fields.aclFormula} -> ${r.fields.permissionsText}`).join(' | '));
+step('probe : « Activer l’inventaire » a créé les deux règles dans le vrai document');
+
+// 5. La console voit tout, y compris par la collecte API depuis le navigateur.
+await page.reload();
+const con2 = page.frameLocator('iframe').first();
+await con2.getByText('Document agent').first().waitFor({ timeout: 30000 }).catch(() => {});
+await con2.getByRole('button', { name: /Probes/ }).click();
+await con2.getByText('Documents avec une probe (1)').waitFor({ timeout: 20000 });
+step('console : la probe est listée');
+await con2.locator('.btn-primary', { hasText: 'Lancer la collecte' }).click();
+await con2.getByText(/Dernière collecte/).waitFor();
+await page.waitForTimeout(3000);
+const cdocs = await con2.getByRole('button', { name: /Documents/ }).first().click().then(() => con2.locator('tr.row').count());
+console.log('  documents vus par la console après collecte API :', cdocs);
+assert.ok(cdocs >= 1);
+step('console : collecte par l’API depuis le navigateur');
+const err = await con2.locator('#notice').textContent().catch(() => '');
+if (err) console.log('  bandeau de la console :', err);
+
+console.log(problems.length ? `\nProblèmes dans la console du navigateur :\n${problems.join('\n')}` : '\nAucune erreur dans la console du navigateur.');
+await browser.close();

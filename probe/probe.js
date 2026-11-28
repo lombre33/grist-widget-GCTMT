@@ -9,6 +9,7 @@ import { evaluate, mergePolicy, countBySeverity, SEVERITIES } from '../shared/ru
 import { decodePolicy } from '../shared/policy-url.js';
 import { STRINGS } from './strings.js';
 import { collect, dateLastAction } from './collect.js';
+import { createPersist, expectedAfterWrite, ficheHash } from './persist.js';
 import { blindRulesStatus, planBlindRules, validAccountEmail } from './acl.js';
 
 Theme.init({ storageKey: 'gc_theme' });
@@ -58,24 +59,26 @@ async function consoleCall(path, options = {}) {
 // ---------- Collecte et envoi ----------
 const accountEmail = () => (S.cfg?.account || S.policy?.dsiAccountEmail || '').trim().toLowerCase();
 
-function lastActionKey(docId) { return `gc_last_${docId}`; }
-function loadLast(docId) { try { return JSON.parse(localStorage.getItem(lastActionKey(docId)) || 'null'); } catch { return null; } }
-function saveLast(docId, v) { try { localStorage.setItem(lastActionKey(docId), JSON.stringify(v)); } catch { /* stockage indisponible */ } }
+const persist = createPersist({ grist: window.grist });
 
 async function run() {
   S.busy = true; S.error = null; render();
   try {
     if (!window.grist?.docApi) throw new Error(t('p.error.api'));
-    const { fiche, owner, docId, raw } = await collect({ grist: window.grist });
+    const { fiche, owner, snapshotAt, raw } = await collect({ grist: window.grist });
     S.fiche = fiche; S.owner = owner; S.raw = raw;
 
     // La date de dernière action : le numéro vu la dernière fois, et l'heure de son apparition.
-    if (docId) {
-      const previous = loadLast(docId);
-      let last = dateLastAction(previous, fiche.lastAction, new Date().toISOString());
-      if (S.silentNext && previous && fiche.lastAction) last = { ...previous, n: fiche.lastAction.n, h: fiche.lastAction.h };
-      S.silentNext = false;
-      if (last) { saveLast(docId, last); fiche.lastActionAt = last.at; fiche.lastActionFirst = Boolean(last.first); }
+    S.persisted ??= await persist.read();
+    S.dirty = false;
+    const previous = S.persisted.last;
+    // Première observation : la date de la dernière sauvegarde du document si l'API la donne, sinon maintenant.
+    let last = dateLastAction(previous, fiche.lastAction, previous ? new Date().toISOString() : (snapshotAt || new Date().toISOString()));
+    if (S.silentNext && previous && fiche.lastAction) last = { ...previous, n: fiche.lastAction.n, h: fiche.lastAction.h };
+    S.silentNext = false;
+    if (last) {
+      fiche.lastActionAt = last.at; fiche.lastActionFirst = Boolean(last.first);
+      if (!previous || previous.n !== last.n) { S.persisted.last = { ...last, n: expectedAfterWrite(last.n) }; S.dirty = true; }
     }
 
     S.alerts = []; S.alertsFrom = 'local';
@@ -92,20 +95,19 @@ async function run() {
   } catch (e) {
     S.error = e.message || String(e);
   }
+  if (S.dirty) { await persist.write(S.persisted); S.dirty = false; }
   S.busy = false;
   if (!S.tab) S.tab = statusOf() === 'active' || (!S.owner && S.fiche) ? 'alerts' : 'setup';
   render();
 }
 
-const SENT_KEY = id => `gc_sent_${id}`;
 const DAY_MS = 24 * 3600 * 1000;
 
 // Dans le Grist de la DSI, chaque dépôt ajoute une ligne : on ne dépose que si la fiche a changé, ou une fois par jour.
 async function sendToGrist(force) {
   const fiche = S.fiche;
-  const hash = JSON.stringify({ ...fiche, collectedAt: null });
-  let stored = null;
-  try { stored = JSON.parse(localStorage.getItem(SENT_KEY(fiche.docId)) || 'null'); } catch { /* stockage indisponible */ }
+  const hash = ficheHash(fiche);
+  const stored = S.persisted?.sent;
   if (!force && stored && stored.hash === hash && Date.now() - Date.parse(stored.at) < DAY_MS) { S.send = { at: stored.at, ok: true }; return; }
   const at = new Date().toISOString();
   const res = await fetch(`${S.cfg.grist}/api/s/${encodeURIComponent(S.cfg.share)}/tables/${encodeURIComponent(S.cfg.table)}/records`, {
@@ -113,7 +115,8 @@ async function sendToGrist(force) {
     body: JSON.stringify({ records: [{ fields: { DocId: fiche.docId, Source: 'probe', RecuLe: at, Fiche: JSON.stringify(fiche) } }] }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  try { localStorage.setItem(SENT_KEY(fiche.docId), JSON.stringify({ hash, at })); } catch { /* stockage indisponible */ }
+  S.persisted ??= {};
+  S.persisted.sent = { hash, at }; S.dirty = true;
   S.send = { at, ok: true };
 }
 
@@ -131,6 +134,12 @@ async function send(force = false) {
 async function sendNow() { S.busy = true; render(); await send(true); S.busy = false; render(); }
 
 // ---------- Installation : les deux règles du compte d'inventaire ----------
+async function declareInvited() {
+  S.persisted ??= {}; S.persisted.invited = new Date().toISOString(); S.dirty = true;
+  await persist.write(S.persisted); S.dirty = false; S.silentNext = true;
+  await run();
+}
+
 async function installRules() {
   const email = accountEmail();
   S.busy = true; S.error = null; render();
@@ -148,7 +157,8 @@ async function installRules() {
 function installState() {
   const email = accountEmail();
   const rules = S.raw?.resources && S.raw?.rules ? blindRulesStatus(S.raw.resources, S.raw.rules, email) : null;
-  const invited = S.fiche?.access?.users?.find(u => u.email === email) || null;
+  // La liste des personnes n'est pas lisible par la probe : l'invitation est déclarée par la personne, la console la confirme à sa collecte.
+  const invited = S.persisted?.invited ? { role: 'viewers', declared: true } : (S.fiche?.access?.users?.find(u => u.email === email) || null);
   return { email, rules, invited };
 }
 
@@ -187,6 +197,7 @@ function renderTabs() {
 function renderAlerts() {
   const out = [];
   if (!S.owner && S.fiche) out.push(note('info', t('p.notOwner')));
+  if (S.owner && S.fiche && !S.fiche.access) out.push(note('info', t('p.noPeople')));
   if (S.alertsFrom === 'local' && !S.policy && S.fiche) out.push(note('info', t('p.alerts.local')));
   if (!S.alerts.length) {
     out.push(h('div', { class: 'card empty' }, icon('check', { size: 28 }), t('p.alerts.none')));
@@ -233,7 +244,7 @@ function renderSetup() {
     rulesDone ? h('div', { class: 'p-actions' },
       h('span', { class: 'p-mail' }, email, h('button', { class: 'btn btn-icon btn-sm btn-quiet', title: t('p.copy'), 'aria-label': t('p.copy'), on: { click: () => copyEmail(email) } }, icon(S.copied ? 'check' : 'copy', { size: 14 }))),
       S.copied ? h('span', { class: 'muted', role: 'status' }, t('p.copied')) : null,
-      !invitedOk ? h('button', { class: 'btn', disabled: S.busy, on: { click: run } }, icon('refresh'), t('p.step2.check')) : null) : null));
+      !invitedOk ? h('button', { class: 'btn', disabled: S.busy, on: { click: declareInvited } }, icon('check'), t('p.step2.declare')) : null) : null));
 
   out.push(step(3, 'p.step3', { done: Boolean(S.send?.ok), locked: false },
     h('p', {}, S.send?.ok ? t('p.step3.done', { date: fmtDate(S.send.at) }) : t('p.step3.help')),

@@ -91,16 +91,16 @@ test('snapshot : première vue des alertes et filtre des champs de la probe', ()
   assert.equal(mergedFiche(null), null);
 });
 
-test('createForm : crée la section, la publie et garde le lien et la clé', async () => {
+test('createForm : crée la section et la publie ; le lien se colle ensuite', async () => {
   const doc = makeFakeDoc();
-  const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a), getAccessToken: async () => ({ baseUrl: 'https://dsi.example/o/dsi/api/docs/docDSI' }) } } });
+  const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } } });
   await b.prepare();
   const r = await b.createForm();
-  assert.equal(r.published, true);
-  const snap = await b.load();
-  assert.equal(snap.settings.shareOrigin, 'https://dsi.example/o/dsi');
-  assert.match(snap.settings.shareKey, /^link/);
-  assert.match(snap.settings.formLink, /^https:\/\/dsi\.example\/o\/dsi\/forms\/link\d+\/\d+$/);
+  assert.deepEqual([r.published, r.needsLink], [true, true]);
+  const share = doc.tables.get('_grist_Shares').rows[0];
+  assert.ok(JSON.parse(share.options).publish);
+  assert.ok(doc.tables.get('_grist_Pages').rows[0].shareRef > 0, 'la page est reliée au partage');
+  assert.equal(JSON.parse(doc.tables.get('_grist_Views_section').rows[0].shareOptions).form, true);
 });
 
 test('createForm : sans table Fiches, une erreur claire', async () => {

@@ -17,15 +17,17 @@ export function makeFakeDoc() {
           meta('_grist_Tables', ['tableId']).rows.push({ id: tables.get('_grist_Tables').next++, tableId: name });
           continue;
         }
-        // Un formulaire : une section « form » ; publier crée une ligne dans _grist_Shares et la relie à la section.
+        // Un formulaire : une section « form » sur une page ; publier = une ligne _grist_Shares, reliée à la page, et shareOptions sur la section.
         if (kind === 'CreateViewSection') {
-          const t = meta('_grist_Views_section', ['parentKey', 'shareOptions', 'shareRef']);
-          const id = t.next++; t.rows.push({ id, parentKey: b, shareOptions: '', shareRef: 0 }); results.push({ sectionRef: id }); continue;
+          const t = meta('_grist_Views_section', ['parentKey', 'shareOptions']);
+          const pg = meta('_grist_Pages', ['viewRef', 'shareRef']);
+          const id = t.next++; t.rows.push({ id, parentKey: b, shareOptions: '' });
+          const viewRef = id + 100; pg.rows.push({ id: pg.next++, viewRef, shareRef: 0 });
+          results.push({ sectionRef: id, viewRef }); continue;
         }
-        if (kind === 'UpdateRecord' && name === '_grist_Views_section' && b.shareOptions && JSON.parse(b.shareOptions).publish) {
-          const sh = meta('_grist_Shares', ['linkId', 'options']); const shareId = sh.next++;
-          sh.rows.push({ id: shareId, linkId: `link${shareId}`, options: '{"publish":true}' });
-          Object.assign(meta('_grist_Views_section').rows.find(r => r.id === a), { ...b, shareRef: shareId }); continue;
+        if (kind === 'UpdateRecord' && name === '_grist_Views') { meta('_grist_Views', ['name']); continue; }
+        if (kind === 'AddRecord' && name === '_grist_Shares') {
+          const sh = meta('_grist_Shares', ['linkId', 'options']); const id = sh.next++; sh.rows.push({ id, ...b }); results.push(id); continue;
         }
         const t = tables.get(name);
         if (!t) throw new Error(`table inconnue : ${name}`);
