@@ -1,6 +1,6 @@
 // La collecte de la probe : lit les tables de métadonnées par grist-plugin-api et les routes REST du document avec le jeton du widget.
 // `grist` est injecté (le vrai objet en production, un faux dans les essais). Aucune table de données n'est lue.
-import { buildFiche, columnsToRecords, widgetsFromSections, accessFromViewAs, aclFromTables, sharesFromTable } from '../shared/fiche.js';
+import { buildFiche, columnsToRecords, widgetsFromSections, accessFromDocAccess, aclFromTables, sharesFromTable } from '../shared/fiche.js';
 
 export const PROBE_VERSION = '0.5.0';
 
@@ -29,7 +29,27 @@ export function docIdFromToken(token) {
 }
 
 // Rend { fiche, owner, docId, raw } où raw garde les lignes brutes des règles (pour planifier les règles du compte).
-export async function collect({ grist, fetchFn = fetch, now = () => new Date() }) {
+// La liste des personnes : le jeton d'un widget n'y donne pas droit (403), mais la session de la personne qui a ouvert le document, si le navigateur l'envoie, oui.
+// Le navigateur n'envoie le cookie de Grist (SameSite=Lax) que si la probe est servie depuis le même site que Grist (par exemple un sous-domaine) ; sinon la réponse est refusée et on garde l'import.
+// Constaté sur un vrai Grist : lecture par cookie depuis une autre origine du même site = liste complète.
+export async function readAccessBySession(fetchFn, base) {
+  const res = await fetchFn(`${base}/access`, { credentials: 'include', headers: { Accept: 'application/json' } });
+  if (!res.ok) { const err = new Error(`HTTP ${res.status}`); err.status = res.status; throw err; }
+  const body = await res.json();
+  if (!Array.isArray(body?.users) || body.personal) throw new Error('liste partielle');
+  return { ...accessFromDocAccess(body), via: 'session' };
+}
+
+// Import manuel : la personne ouvre l'adresse de la liste des accès dans Grist (elle y est connectée) et colle le résultat. Rend l'objet access, ou lève une erreur lisible.
+export function parseAccessImport(text, now = new Date()) {
+  let body;
+  try { body = JSON.parse(String(text || '').trim()); } catch (error) { throw new Error('json'); }
+  if (!Array.isArray(body?.users)) throw new Error('format');
+  if (body.personal) throw new Error('partial');
+  return { ...accessFromDocAccess(body), via: 'import', importedAt: now.toISOString() };
+}
+
+export async function collect({ grist, fetchFn = fetch, now = () => new Date(), imported = null, trySession = true }) {
   const errors = [];
   const table = name => grist.docApi.fetchTable(name).then(columnsToRecords);
   const token = await attempt(errors, 'token', () => grist.docApi.getAccessToken({ readOnly: false }));
@@ -46,10 +66,13 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date() }
     attempt(errors, 'shares', () => table('_grist_Shares')),
   ]);
 
-  let viewAs = null, owner = false, states = null, webhooks = null, snapshotAt = null;
+  let access = null, accessError = null, owner = false, states = null, webhooks = null, snapshotAt = null;
   if (token) {
-    // La liste des personnes (usersForViewAs) est refusée au jeton d'un widget sur Grist (403, constaté) : on ne l'appelle pas, la console l'obtient par le compte de service.
+    // usersForViewAs est refusé au jeton d'un widget sur Grist (403, constaté) : on ne l'appelle pas ; voir readAccessBySession.
     // Être propriétaire se voit autrement : /webhooks est réservé aux propriétaires et accepte le jeton.
+    if (trySession) {
+      try { access = await readAccessBySession(fetchFn, base); } catch (e) { accessError = e.status || e.message || 'erreur'; }
+    }
     webhooks = await attempt([], 'webhooks', () => rest(fetchFn, base, token.token, '/webhooks'));
     owner = Boolean(webhooks);
     states = await attempt(errors, 'states', () => rest(fetchFn, base, token.token, '/states'));
@@ -57,6 +80,8 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date() }
     const snaps = await attempt([], 'snapshots', () => rest(fetchFn, base, token.token, '/snapshots'));
     snapshotAt = (snaps?.snapshots || []).find(x => x.snapshotId === 'current')?.lastModified || null;
   }
+
+  if (!access && imported?.users) access = imported;
 
   const columnCount = new Map();
   for (const c of columns || []) if (!String(c.colId).startsWith('gristHelper_')) columnCount.set(c.parentId, (columnCount.get(c.parentId) || 0) + 1);
@@ -69,7 +94,7 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date() }
     tables,
     pages: views ? views.map(v => v.name).filter(Boolean) : null,
     widgets: sections && views && gristTables ? widgetsFromSections(sections, views, gristTables) : null,
-    access: viewAs ? accessFromViewAs(viewAs) : null,
+    access,
     acl: resources && rules ? aclFromTables(resources, rules) : null,
     shares: shares ? sharesFromTable(shares) : null,
     lastAction: states?.states?.[0] ? { n: states.states[0].n, h: states.states[0].h } : null,
@@ -80,7 +105,7 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date() }
   });
   fiche.probeVersion = PROBE_VERSION;
   fiche.viewerRole = owner ? 'owners' : null;
-  return { fiche, owner, docId, snapshotAt, raw: { resources, rules } };
+  return { fiche, owner, docId, snapshotAt, base, accessError, raw: { resources, rules } };
 }
 
 // La date de dernière action : l'API ne donne que le numéro de l'action. On garde le dernier numéro vu et l'heure à laquelle il est apparu.

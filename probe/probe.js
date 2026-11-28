@@ -8,7 +8,7 @@ import { RULE_STRINGS, alertText } from '../shared/rules-i18n.js';
 import { evaluate, mergePolicy, countBySeverity, SEVERITIES } from '../shared/rules.js';
 import { decodePolicy } from '../shared/policy-url.js';
 import { STRINGS } from './strings.js';
-import { collect, dateLastAction } from './collect.js';
+import { collect, parseAccessImport, dateLastAction } from './collect.js';
 import { createPersist, expectedAfterWrite, ficheHash } from './persist.js';
 import { blindRulesStatus, planBlindRules, validAccountEmail } from './acl.js';
 
@@ -65,8 +65,11 @@ async function run() {
   S.busy = true; S.error = null; render();
   try {
     if (!window.grist?.docApi) throw new Error(t('p.error.api'));
-    const { fiche, owner, snapshotAt, raw } = await collect({ grist: window.grist });
     S.persisted ??= await persist.read();
+    const { fiche, owner, snapshotAt, raw, base, accessError } = await collect({ grist: window.grist, imported: S.sessionAccess || S.persisted?.access || null, trySession: S.trySession !== false });
+    // Un seul essai par chargement : un refus (autre site, cookie non envoyé) s'afficherait en erreur dans la console du navigateur à chaque actualisation.
+    if (fiche.access?.via === 'session') S.sessionAccess = fiche.access;
+    S.trySession = false; S.accessError = fiche.access?.via === 'session' ? null : accessError; S.base = base;
     // Grist ne donne pas le nom du document à un widget (getDocName rend l'identifiant) : la personne peut le saisir, il accompagne la fiche.
     if (S.persisted?.name) fiche.name = S.persisted.name;
     S.fiche = fiche; S.owner = owner; S.raw = raw;
@@ -138,6 +141,18 @@ async function send(force = false) {
 async function sendNow() { S.busy = true; render(); await send(true); S.busy = false; render(); }
 
 // ---------- Installation : les deux règles du compte d'inventaire ----------
+async function importAccess(text) {
+  S.importError = null;
+  try {
+    const access = parseAccessImport(text);
+    S.persisted ??= {}; S.persisted.access = access; S.dirty = true;
+    await persist.write(S.persisted); S.dirty = false; S.silentNext = true;
+  } catch (e) { S.importError = t(`p.people.err.${e.message}`) === `p.people.err.${e.message}` ? e.message : t(`p.people.err.${e.message}`); render(); return; }
+  await run();
+}
+
+async function retrySession() { S.trySession = true; S.sessionAccess = null; await run(); }
+
 async function saveName(value) {
   S.persisted ??= {}; S.persisted.name = value.trim().slice(0, 120); S.dirty = true;
   await persist.write(S.persisted); S.dirty = false; S.silentNext = true;
@@ -259,7 +274,20 @@ function renderSetup() {
       S.copied ? h('span', { class: 'muted', role: 'status' }, t('p.copied')) : null,
       !invitedOk ? h('button', { class: 'btn', disabled: S.busy, on: { click: declareInvited } }, icon('check'), t('p.step2.declare')) : null) : null));
 
-  out.push(step(3, 'p.step3', { done: Boolean(S.send?.ok), locked: false },
+  // Les personnes : lues par la session de la personne si le navigateur l'envoie, sinon importées à la main.
+  const access = S.fiche?.access;
+  const pasted = h('textarea', { id: 'p-import', rows: '4', spellcheck: 'false', placeholder: '{"users": [ … ]}' });
+  out.push(step(3, 'p.people', { done: Boolean(access), locked: false },
+    h('p', {}, access ? (access.via === 'import' ? t('p.people.imported', { date: fmtDate(access.importedAt), n: access.users.length }) : t('p.people.session', { n: access.users.length })) : t('p.people.help')),
+    h('div', { class: 'p-actions' },
+      S.base ? h('a', { class: 'btn btn-sm', href: `${S.base}/access`, target: '_blank', rel: 'noopener noreferrer' }, icon('external', { size: 14 }), t('p.people.open')) : null,
+      access?.via !== 'session' ? h('button', { class: 'btn btn-sm', disabled: S.busy, on: { click: retrySession } }, icon('refresh', { size: 14 }), t('p.people.retry')) : null),
+    access?.via === 'session' ? null : h('details', { class: 'p-import', open: !access }, h('summary', {}, t('p.people.manual')),
+      h('p', { class: 'help' }, t('p.people.manualHelp')), pasted,
+      h('div', { class: 'p-actions' }, h('button', { class: 'btn btn-sm btn-primary', disabled: S.busy, on: { click: () => importAccess(pasted.value) } }, icon('check', { size: 14 }), t('p.people.import'))),
+      S.importError ? h('p', { class: 'p-note is-error', role: 'alert' }, S.importError) : null)));
+
+  out.push(step(4, 'p.step3', { done: Boolean(S.send?.ok), locked: false },
     h('p', {}, S.send?.ok ? t('p.step3.done', { date: fmtDate(S.send.at) }) : t('p.step3.help')),
     S.send && !S.send.ok ? h('p', {}, chip('critical', 'alert', t('p.step3.failed', { reason: S.send.reason }))) : null,
     h('div', { class: 'p-actions' }, h('button', { class: 'btn', disabled: S.busy || !S.fiche, on: { click: sendNow } }, icon('probe'), t('p.step3.do')))));

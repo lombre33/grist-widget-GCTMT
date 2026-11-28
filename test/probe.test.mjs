@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planBlindRules, blindRulesStatus, ruleFormulas, validAccountEmail, RULE_MARK } from '../probe/acl.js';
-import { collect, dateLastAction, docIdFromBase, docIdFromToken } from '../probe/collect.js';
+import { collect, dateLastAction, docIdFromBase, docIdFromToken, readAccessBySession, parseAccessImport } from '../probe/collect.js';
 
 const EMAIL = 'inventaire@dsi.gouv.fr';
 const defaults = { resources: [{ id: 1, tableId: '*', colIds: '*' }], rules: [{ id: 1, resource: 1, aclFormula: '', permissionsText: '+CRUDS', rulePos: 1 }] };
@@ -128,4 +128,41 @@ test('planBlindRules : une règle propre à une table passe avant la règle par 
   const onTable = hides.find(a => a[3].resource === 7)[3];
   assert.ok(onTable.rulePos < 3, 'avant la règle existante de la table');
   assert.ok(hides.find(a => a[3].resource === 8)[3].rulePos < 2, 'avant la règle existante de la colonne');
+});
+
+const ACCESS_BODY = { maxInheritedRole: 'owners', users: [
+  { email: 'julie@rh.gouv.fr', name: 'Julie', access: 'owners', parentAccess: 'owners', isMember: true },
+  { email: 'stagiaire@gmail.com', name: 'Stagiaire', access: 'viewers', parentAccess: null, isMember: false },
+  { email: 'everyone@getgrist.com', name: 'Everyone', access: 'viewers', parentAccess: null }] };
+
+test('personnes : lues avec la session de la personne (cookie), le jeton n’y donne pas droit', async () => {
+  const seen = [];
+  const fetchFn = async (url, init = {}) => { seen.push([url, init.credentials]); return url.endsWith('/access') ? { ok: true, json: async () => ACCESS_BODY } : fakeFetch({ owner: true })(url, init); };
+  const { fiche } = await collect({ grist: fakeGrist(meta), fetchFn });
+  assert.equal(fiche.access.via, 'session');
+  assert.deepEqual(fiche.access.users.map(u => u.email), ['julie@rh.gouv.fr', 'stagiaire@gmail.com']);
+  assert.equal(fiche.access.publicRole, 'viewers');
+  assert.ok(!fiche.missing.includes('access'));
+  assert.ok(seen.some(([u, c]) => u.endsWith('/access') && c === 'include'), 'la session est envoyée');
+});
+
+test('personnes : refus ou liste partielle (un lecteur ne voit que lui) : on garde l’import, sinon rien', async () => {
+  const refused = async (url, init) => (url.endsWith('/access') ? { ok: false, status: 401 } : fakeFetch({ owner: true })(url, init));
+  const partial = async (url, init) => (url.endsWith('/access') ? { ok: true, json: async () => ({ personal: true, users: [{ email: 'x@y.fr', access: 'viewers' }] }) } : fakeFetch({ owner: true })(url, init));
+  for (const fetchFn of [refused, partial]) {
+    const bare = await collect({ grist: fakeGrist(meta), fetchFn });
+    assert.equal(bare.fiche.access, null);
+    assert.ok(bare.accessError);
+    const imported = parseAccessImport(JSON.stringify(ACCESS_BODY), new Date('2026-11-28T10:00:00Z'));
+    const kept = await collect({ grist: fakeGrist(meta), fetchFn, imported });
+    assert.equal(kept.fiche.access.via, 'import');
+    assert.equal(kept.fiche.access.importedAt, '2026-11-28T10:00:00.000Z');
+  }
+});
+
+test('personnes : import manuel, erreurs lisibles', () => {
+  assert.equal(parseAccessImport(JSON.stringify(ACCESS_BODY)).users.length, 2);
+  assert.throws(() => parseAccessImport('pas du json'), /json/);
+  assert.throws(() => parseAccessImport('{"a":1}'), /format/);
+  assert.throws(() => parseAccessImport('{"personal":true,"users":[]}'), /partial/);
 });

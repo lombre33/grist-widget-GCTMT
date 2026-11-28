@@ -478,6 +478,7 @@ function renderDrawer() {
   // --- Accès
   const access = [
     h('p', { class: 'muted note' }, t('drawer.accessHelp')),
+    f.access?.via ? h('p', { class: 'muted note' }, f.access.via === 'import' ? t('drawer.accessVia.import', { date: fmtDate(f.access.importedAt) }) : t('drawer.accessVia.session')) : null,
     !f.access ? h('div', { class: 'callout' }, icon('lock', { size: 16 }), t('detail.noAccess')) : [
       pub ? h('div', { class: 'irow irow-warn' }, h('span', { class: 'irow-main' }, h('strong', {}, t('public.open', { role: t(`role.${pub}`) }))), h('span', { class: 'chip chip-warn' }, icon('globe', { size: 12 }), t('col.public'))) : null,
       ...users.map(u => h('div', { class: 'irow' },

@@ -11,7 +11,7 @@ const doc = makeFakeDoc();
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 } });
 const problems = [];
-const watch = page => { page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()); }); page.on('pageerror', e => problems.push(e.message)); };
+const watch = page => { page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/Failed to load resource.*(401|403|404)/.test(m.text())) problems.push(m.text()); }); page.on('pageerror', e => problems.push(e.message)); };
 
 const stub = `window.grist = { ready() {}, docApi: { fetchTable: n => window.__fetchTable(n), applyUserActions: a => window.__apply(a), getAccessToken: async () => ({ baseUrl: 'https://dsi.example/api/docs/docDSI' }) } };`;
 async function openConsole() {

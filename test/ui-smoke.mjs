@@ -10,7 +10,8 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 700, height: 400 } });
 const page = await ctx.newPage();
 const problems = [];
-page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()); });
+// Le refus de la lecture des personnes par la session (404 ici, 401 ou erreur CORS ailleurs) est attendu : la probe passe alors à l'import manuel.
+page.on('console', m => { if (['error', 'warning'].includes(m.type()) && !/Failed to load resource.*(401|403|404)/.test(m.text())) problems.push(m.text()); });
 page.on('pageerror', e => problems.push(e.message));
 const scenario = makeScenario({ owner: true });
 await installMock(page, scenario);
@@ -25,6 +26,22 @@ scenario.invited = 'viewers';
 await page.getByRole('button', { name: /J’ai invité le compte/ }).click();
 await page.getByText('Inventaire actif').waitFor();
 console.log('probe : installation de bout en bout ok');
+
+// Les personnes : la session n'est pas acceptée (autre site), la personne colle la liste ouverte dans Grist.
+await page.locator('.p-tab').nth(1).click();
+await page.getByText('Lire les personnes ayant accès').waitFor();
+await page.locator('#p-import').fill('pas du json');
+await page.getByRole('button', { name: 'Importer' }).click();
+await page.getByText('n’est pas la liste attendue').waitFor();
+await page.locator('#p-import').fill(JSON.stringify({ maxInheritedRole: 'owners', users: [
+  { email: 'julie@rh.gouv.fr', name: 'Julie', access: 'owners', parentAccess: 'owners' },
+  { email: 'stagiaire@gmail.com', name: 'Stagiaire', access: 'viewers', parentAccess: null },
+  { email: 'everyone@getgrist.com', access: 'viewers', parentAccess: null }] }));
+await page.getByRole('button', { name: 'Importer' }).click();
+await page.getByText(/Liste importée le .* \(2 personnes\)/).waitFor();
+await page.locator('.p-tab').nth(0).click();
+await page.getByText('Document ouvert au public', { exact: false }).first().waitFor({ timeout: 5000 }).catch(() => {});
+console.log('probe : liste des personnes importée à la main');
 
 const consolePage = await ctx.newPage();
 await consolePage.setViewportSize({ width: 1360, height: 860 });

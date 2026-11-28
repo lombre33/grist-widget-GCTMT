@@ -146,6 +146,13 @@ assert.equal(fiche.docId, other.docId);
 const probeWidget = fiche.widgets.find(w => w.probe);
 assert.ok(probeWidget && !probeWidget.url.includes('?'), 'la probe est notée sans son adresse à paramètres (clé du formulaire, politique)');
 assert.ok(!deposit.fields.Fiche.includes('share='), 'la clé du formulaire n’est pas dans la fiche');
+// La liste des personnes : lue avec la session de la personne (la probe et Grist sont du même site ici).
+if (!fiche.access) {
+  const info = await agent.frames().find(f => f.url().includes('/probe/index.html'))?.evaluate(async () => { const t = await window.grist.docApi.getAccessToken({ readOnly: false }); try { const r = await fetch(`${t.baseUrl}/access`, { credentials: 'include' }); return `${r.status} ${(await r.text()).slice(0, 120)} | base=${t.baseUrl} | origin=${location.origin}`; } catch (e) { return `ERR ${e.message} | base=${t.baseUrl} | origin=${location.origin}`; } });
+  console.log('  lecture par la session :', info);
+}
+assert.ok(fiche.access && fiche.access.via === 'session' && fiche.access.users.some(u => u.email === 'antoine@test.gouv.fr' && u.role === 'owners'), 'la probe lit les personnes avec la session');
+step(`probe : personnes lues avec la session (${fiche.access.users.length})`);
 assert.equal(fiche.name, 'Document agent', 'le nom du document est dans la fiche');
 assert.ok(fiche.widgets.some(w => w.host === 'scoring.exemple-startup.io' && w.access === 'full'), 'le widget existant est dans la fiche');
 assert.ok(!deposit.fields.Fiche.includes('confidentielle'), 'aucune donnée dans la fiche');

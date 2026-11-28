@@ -47,6 +47,8 @@ Il joue les actions de la probe sur un document contenant une ligne confidentiel
 
 - **Règles du compte, vérifiées avec un second utilisateur** : le lecteur aveuglé ne lit aucune ligne (records, data, sql, download, csv, xlsx) mais lit la structure (`tables`, `columns`, `_grist_*`, règles d'accès) ; un autre éditeur voit toujours ses données.
 - **Fuite trouvée et corrigée** : dans un document qui a déjà une règle propre à une table (par exemple « tout le monde peut lire »), cette règle passe avant la règle par défaut `*:*` et le lecteur lisait la table. La probe pose donc la règle sur la ressource par défaut **et** sur chaque table ou colonne qui porte déjà une règle.
+- **Lecture des personnes par la session** (`npm run test:real`) : une probe servie d'une autre origine du même site lit la liste complète avec `credentials: 'include'` ; servie d'un autre site, Grist répond `Access-Control-Allow-Origin: *`, le navigateur refuse et la probe passe à l'import manuel. Règle de Grist (`allowHost`) : l'origine doit avoir le même domaine de base que Grist (ports libres).
+- **Propriétaire aveuglé : impossible** : même avec une règle de table et `FullCopies` refusé, un propriétaire lit la donnée par `download` (et par `sql` sans `FullCopies`).
 - **Compte lecteur et liste des accès** : `GET /access` ne rend au lecteur que lui-même (`personal: true`), et `public` n'est pas fiable. Un compte propriétaire lit les personnes mais **contourne les règles** (`/sql` et `/download` livrent la donnée) : il n'est pas aveugle. Les personnes et l'accès public ne se lisent donc pas par le compte d'inventaire.
 
 ## Pas couvert

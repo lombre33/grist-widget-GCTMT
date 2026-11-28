@@ -51,7 +51,7 @@ export const RULE_STRINGS = {
 
   'rule.partial-collect.name': { fr: 'Collecte partielle', en: 'Partial collection' },
   'rule.partial-collect.desc': { fr: 'Une partie de la fiche n’a pas pu être lue (droits du compte ou de la personne qui regarde).', en: 'Part of the record could not be read (account or viewer rights).' },
-  'part.access': { fr: 'liste des personnes (illisible pour le compte d’inventaire, voir le guide)', en: 'people list (unreadable by the inventory account, see the guide)' },
+  'part.access': { fr: 'liste des personnes (à lire par la probe)', en: 'people list (to be read by the probe)' },
   'part.acl': { fr: 'règles d’accès', en: 'access rules' },
   'part.pages': { fr: 'pages', en: 'pages' },
   'part.shares': { fr: 'partages par lien', en: 'link shares' },
