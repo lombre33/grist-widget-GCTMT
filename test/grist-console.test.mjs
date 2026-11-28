@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGristBackend, SCHEMA } from '../console/public/backend-grist.js';
+import { makeFakeDoc } from './fake-doc.mjs';
+import { encodePolicy, decodePolicy } from '../shared/policy-url.js';
+import { DEFAULT_POLICY, mergePolicy } from '../shared/rules.js';
+import { buildSnapshot, cleanProbeFiche, mergedFiche } from '../shared/snapshot.js';
+
+const backendFor = doc => createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } } });
+
+test('un document vide : les quatre tables manquent, prepare les crée', async () => {
+  const doc = makeFakeDoc(); const b = backendFor(doc);
+  const first = await b.load();
+  assert.deepEqual(first.setup.missing.sort(), Object.keys(SCHEMA).sort());
+  assert.equal(first.configured, false);
+  const done = await b.prepare();
+  assert.deepEqual(done.setup.missing, []);
+  assert.ok(doc.tables.has('Fiches'));
+});
+
+test('collecte de démonstration dans le document, puis relecture et mise à jour sans doublon', async () => {
+  const doc = makeFakeDoc(); const b = backendFor(doc);
+  await b.prepare(); await b.saveSettings({ gristUrl: 'demo' });
+  const progress = [];
+  const snap = await b.collect(d => progress.push(d.progress));
+  assert.equal(snap.docs.length, 6);
+  assert.ok(snap.alerts.length > 10 && snap.alerts.every(a => a.key && a.firstSeen));
+  assert.ok(progress.some(p => p && p.total === 6));
+  const rows = doc.tables.get('Fiches').rows.length;
+  await b.collect();
+  assert.equal(doc.tables.get('Fiches').rows.length, rows, 'les lignes existantes sont mises à jour');
+  assert.equal(doc.tables.get('Alertes').rows.length, snap.alerts.length, 'une ligne par alerte vue');
+});
+
+test('sans réglages, la collecte demande la config', async () => {
+  const b = backendFor(makeFakeDoc()); await b.prepare();
+  await assert.rejects(b.collect(), /config/);
+});
+
+test('une fiche déposée par une probe est filtrée et fusionnée avec celle de la console', async () => {
+  const doc = makeFakeDoc(); const b = backendFor(doc);
+  await b.prepare(); await b.saveSettings({ gristUrl: 'demo' }); await b.collect();
+  doc.submit('Fiches', { DocId: 'docMarches01', Source: 'probe', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docMarches01', lastActionAt: '2026-11-28T10:00:00Z', collectedBy: 'probe', donnees: [['secret']] }) });
+  doc.submit('Fiches', { DocId: 'docNeuf', Source: 'probe', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docNeuf', name: 'Neuf', widgets: [{ title: 'W', url: 'http://x.io', host: 'x.io', protocol: 'http:', access: 'full' }] }) });
+  doc.submit('Fiches', { DocId: 'x', Source: 'probe', RecuLe: 'z', Fiche: 'pas du json' });
+  const snap = await b.load();
+  assert.equal(snap.probeCount, 2);
+  const merged = snap.docs.find(d => d.docId === 'docMarches01');
+  assert.equal(merged.source, 'console+probe'); assert.equal(merged.lastActionAt, '2026-11-28T10:00:00Z');
+  assert.ok(!JSON.stringify(snap.docs).includes('secret'));
+  const neuf = snap.docs.find(d => d.docId === 'docNeuf');
+  assert.equal(neuf.source, 'probe');
+  assert.ok(snap.alerts.some(a => a.docId === 'docNeuf' && a.rule === 'widget-insecure-url'));
+});
+
+test('politique et alertes ignorées sont gardées dans le document', async () => {
+  const doc = makeFakeDoc(); const b = backendFor(doc);
+  await b.prepare(); await b.saveSettings({ gristUrl: 'demo' }); const snap = await b.collect();
+  const next = structuredClone(snap.policy); next.trustedWidgetHosts.push('.exemple-startup.io');
+  const after = await b.savePolicy(next);
+  assert.ok(after.policy.trustedWidgetHosts.includes('.exemple-startup.io'));
+  assert.ok(after.alerts.length < snap.alerts.length, 'un hôte de confiance de plus, moins d’alertes');
+  const key = after.alerts[0].key;
+  const ignored = await b.setIgnored(key, true);
+  assert.equal(ignored.alerts.find(a => a.key === key).ignored, true);
+  const again = await backendFor(doc).load();
+  assert.equal(again.alerts.find(a => a.key === key).ignored, true, 'persistant après rechargement');
+});
+
+test('la politique voyage dans l’adresse de la probe', () => {
+  const policy = mergePolicy({ trustedWidgetHosts: ['a.exemple.fr'], dsiAccountEmail: 'inventaire@dsi.gouv.fr', rules: { 'public-link': { enabled: false, severity: 'info' } } });
+  const text = encodePolicy(policy);
+  assert.match(text, /^[A-Za-z0-9_-]+$/);
+  assert.ok(text.length < 1500);
+  const back = decodePolicy(text);
+  assert.deepEqual(back.trustedWidgetHosts, ['a.exemple.fr']);
+  assert.equal(back.rules['public-link'].enabled, false);
+  assert.equal(decodePolicy('%%%'), null);
+  assert.equal(decodePolicy(''), null);
+});
+
+test('snapshot : première vue des alertes et filtre des champs de la probe', () => {
+  assert.throws(() => cleanProbeFiche({ docId: '' }));
+  assert.throws(() => cleanProbeFiche(null));
+  const acked = {};
+  const entries = { d: { probe: cleanProbeFiche({ docId: 'd', access: { users: [], publicRole: 'editors' }, extra: 1 }) } };
+  const first = buildSnapshot({ entries, policy: DEFAULT_POLICY, acked, now: 'T1' });
+  assert.equal(first.added.length, first.alerts.length);
+  const second = buildSnapshot({ entries, policy: DEFAULT_POLICY, acked, now: 'T2' });
+  assert.equal(second.added.length, 0); assert.equal(second.alerts[0].firstSeen, 'T1');
+  assert.equal(mergedFiche(null), null);
+});

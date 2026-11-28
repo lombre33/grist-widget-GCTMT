@@ -4,58 +4,48 @@ Ce guide va de la DSI (une fois pour toute l'instance) jusqu'au propriétaire d'
 
 ## 1. Côté DSI, une seule fois
 
-### Le compte de service
+### Publier les fichiers
 
-1. Dans Grist, créez un compte de service (par exemple `inventaire@dsi.gouv.fr`) et sa clé API. Un compte de service appartient à son créateur : faites-le depuis un compte DSI, pas depuis le compte d'un agent.
-2. Gardez la clé : elle va dans `GRIST_API_KEY` de la console. **Elle n'est jamais donnée aux agents.**
+Le dépôt contient tout ce qu'il faut, sans construction. Publiez-le sur GitHub Pages (Settings, Pages, branche `main`, dossier racine) ou sur un hébergement statique. Un dépôt privé n'a Pages que sur certaines offres, et Grist ne peut pas charger une page privée : le dépôt doit être public, ou copié sur un hébergement accessible. Avec Pages, les adresses sont :
 
-### La console
+- console : `https://<compte>.github.io/<dépôt>/console/public/widget.html`
+- probe : `https://<compte>.github.io/<dépôt>/probe/index.html`
+
+Les widgets chargent `grist-plugin-api.js` depuis `https://docs.getgrist.com`. Si votre instance interdit ce domaine, hébergez une copie et changez la balise `<script>` des deux pages.
+
+### Le document Grist de la DSI
+
+1. Créez un document vide dans votre Grist dédié, privé à la DSI.
+2. Ajoutez un **widget personnalisé** avec l'adresse de la console, accès **complet**. La console propose « Créer les tables » : elle crée `Fiches`, `Politique`, `Alertes` et `Reglages`.
+3. **Le compte de service.** Dans l'instance à inventorier, créez le compte de service (par exemple `inventaire@dsi.gouv.fr`) et sa clé API, depuis un compte DSI (un compte de service appartient à son créateur). Dans la console, vue « Probes », collez l'adresse de l'instance et la clé : elles vont dans la table `Reglages` de ce document, donc **gardez-le privé**. La console appelle l'API depuis votre navigateur ; l'instance doit autoriser cet appel (CORS), sinon passez par la variante serveur plus bas.
+4. **Le dépôt des fiches.** Dans le même document, ajoutez un widget **Formulaire** sur la table `Fiches` avec les champs `DocId`, `Source`, `RecuLe` et `Fiche`, publiez-le et collez son lien dans la console (« Lien du formulaire publié »). La console en déduit l'adresse du dépôt et la clé de partage.
+5. **Les règles.** Vue « Règles de sécurité » : adresse du compte de service, hôtes de widgets de confiance (`.exemple.fr` couvre les sous-domaines), domaines internes, gravité de chaque règle.
+6. **L'adresse de la probe** est affichée dans la vue « Probes » : elle contient l'adresse du dépôt, la clé de partage et vos règles. **Quand vous changez les règles, copiez de nouveau l'adresse** dans les probes (limite de la V0.5, voir le backlog).
+
+La clé de partage du formulaire est le seul secret de la probe : elle ne permet que de déposer une fiche. Elle est visible de qui lit la configuration du widget dans un document : ne la réutilisez pas ailleurs, et republiez le formulaire si elle fuit. Quelqu'un qui la connaît peut déposer une fiche inventée : la console écarte les champs inconnus et ne traite que des fiches, jamais de données.
+
+### Variante : console avec son serveur
+
+Pour une console hors de Grist (ou si l'API de l'instance refuse les appels du navigateur), `npm start` lance un petit serveur Node qui garde la clé du compte de service.
 
 ```sh
-GRIST_URL=https://grist.exemple.gouv.fr \
-GRIST_API_KEY=<clé du compte de service> \
-PROBE_SECRET=<longue valeur aléatoire> \
-CONSOLE_TOKEN=<jeton pour ouvrir l'interface> \
-DATA_DIR=/var/lib/ground-control \
-npm start
+GRIST_URL=https://grist.exemple.gouv.fr GRIST_API_KEY=<clé> \
+PROBE_SECRET=<longue valeur> CONSOLE_TOKEN=<jeton> DATA_DIR=/var/lib/ground-control npm start
 ```
 
 | Variable | Rôle |
 | --- | --- |
-| `GRIST_URL`, `GRIST_API_KEY` | L'instance et la clé du compte de service. Sans elles, la console ne collecte pas (la probe fonctionne quand même). |
-| `PROBE_SECRET` | La clé que les probes présentent pour envoyer leur fiche. Obligatoire. |
-| `CONSOLE_TOKEN` | Si défini, l'interface exige `Authorization: Bearer …`. À mettre derrière votre authentification habituelle (proxy, SSO). |
+| `GRIST_URL`, `GRIST_API_KEY` | L'instance et la clé du compte de service. |
+| `PROBE_SECRET` | La clé que les probes présentent pour envoyer leur fiche. |
+| `CONSOLE_TOKEN` | Si défini, l'interface exige `Authorization: Bearer …` (à mettre derrière votre authentification). |
 | `DEMO=1` | Jeu de démonstration, sans instance. |
-| `DATA_DIR`, `PORT` | Où la console garde son état (`state.json`, `policy.json`) et son port (8787). |
+| `DATA_DIR`, `PORT` | Où la console garde son état, et son port (8787). |
 
-Mettez la console en **HTTPS** : la probe refuse une console en `http://` (sauf `localhost`).
-
-### Les règles de sécurité
-
-Dans Ground Control, ouvrez « Règles de sécurité » :
-
-- **Adresse du compte de la DSI** : la même que le compte de service. La probe la propose aux propriétaires, et la règle « invité externe » ne la signale pas.
-- **Hôtes de widgets de confiance** : un hôte par ligne, `.exemple.fr` couvre les sous-domaines.
-- **Domaines internes** : les adresses hors de ces domaines sont des invités externes.
-- Gravité et activation de chaque règle.
-
-Les probes lisent cette politique à chaque ouverture : un changement s'applique partout sans rien réinstaller.
-
-### Héberger la probe
-
-La probe est un dossier statique (`probe/`, avec `shared/` et `kit/`, tout est dans le dépôt). Publiez le dépôt sur GitHub Pages (Settings, Pages, branche `main`, dossier racine) ou sur votre hébergement statique : l'adresse est `https://<compte>.github.io/<dépôt>/probe/index.html`. Un dépôt privé n'a Pages que sur certaines offres GitHub, et la page n'est alors pas lisible par Grist : le dépôt doit être public, ou la probe copiée sur un hébergement accessible. Le script `grist-plugin-api.js` vient de `https://docs.getgrist.com` : si votre instance interdit ce domaine, hébergez-en une copie et changez la balise `<script>` de `probe/index.html`.
-
-L'adresse à donner aux agents :
-
-```
-https://<hébergement>/probe/index.html?console=https://<console>&key=<PROBE_SECRET>
-```
-
-La clé de la probe n'ouvre qu'une chose : envoyer une fiche (structure, sans donnée) et lire la politique. Elle est visible de qui peut lire la configuration du widget, comme n'importe quelle adresse de widget : ne la réutilisez pas ailleurs, et changez-la si elle fuit.
+La probe se règle alors avec `?console=https://<console>&key=<PROBE_SECRET>` (HTTPS obligatoire, sauf `localhost`) et lit la politique chez le serveur à chaque ouverture : un changement de règle s'applique partout sans rien recopier.
 
 ## 2. Côté propriétaire du document
 
-1. Ajoutez un **widget personnalisé** sur une page de table souvent active (la probe date la dernière action quand la page est ouverte). Collez l'adresse reçue de la DSI, choisissez l'accès **complet**.
+1. Ajoutez un **widget personnalisé** sur une page de table souvent active (la probe date la dernière action quand la page est ouverte). Collez l'adresse reçue de la DSI (celle de la vue « Probes » de la console), choisissez l'accès **complet**.
 2. Onglet **Installation**, étape 1 : cliquez sur **Activer l'inventaire**. La probe crée deux règles avancées pour le compte d'inventaire : ses lignes sont masquées, et il peut voir les règles d'accès.
 3. Étape 2 : copiez l'adresse du compte, ouvrez **Partager** et invitez-la en **Lecteur**. L'invitation n'est proposée qu'après l'étape 1 : tant que les règles n'existent pas, le compte verrait les données.
 4. La probe détecte l'invitation, affiche « Inventaire actif » et envoie la fiche à la DSI.
@@ -82,8 +72,10 @@ Ces points n'ont été essayés que contre des réponses simulées. Dans un docu
 
 1. Cliquez sur **Activer l'inventaire**, puis ouvrez « Règles d'accès » de Grist : deux règles au mémo « Ground Control : compte d'inventaire » doivent exister, la première **avant** la règle par défaut.
 2. Invitez le compte en lecteur, ouvrez le document avec lui (ou « Voir en tant que ») : les tables doivent apparaître **vides**, avec leurs colonnes. Si les tables disparaissent ou si les lignes restent lisibles, la condition `rec.id > 0` est à revoir (`probe/acl.js`, `ruleFormulas`).
-3. Dans la console, « Lancer la collecte » : le document doit sortir avec ses widgets (adresses), ses règles et ses personnes.
+3. Dans la console, « Lancer la collecte » (ou la fiche déposée par la probe dans `Fiches`) : le document doit sortir avec ses widgets (adresses), ses règles et ses personnes.
 4. Si « Activer l'inventaire » échoue, le message d'erreur de Grist s'affiche dans la probe : le format des actions est dans `planBlindRules`.
+5. Dépôt : ouvrez la probe, puis regardez la table `Fiches` du document de la DSI : une ligne `probe` doit apparaître. Si la probe affiche « Envoi impossible : HTTP … », le formulaire n'accepte pas le dépôt par l'API (`POST /api/s/{clé}/tables/Fiches/records`) : le code d'erreur dit pourquoi, et la variante serveur reste disponible.
+6. API : « Lancer la collecte » dans la console. Une erreur réseau sans code veut dire que l'instance refuse l'appel du navigateur (CORS) : utilisez la variante serveur.
 
 ## 5. Dernière action
 

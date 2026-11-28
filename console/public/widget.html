@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr" data-mode="grist">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://docs.getgrist.com; style-src 'self'; connect-src https: http://localhost:* http://127.0.0.1:*; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Ground Control</title>
+  <link rel="stylesheet" href="../../kit/css/tokens.css">
+  <link rel="stylesheet" href="../../kit/css/windows.css">
+  <link rel="stylesheet" href="../../shared/gc.css">
+  <link rel="stylesheet" href="console.css">
+</head>
+<body>
+  <div class="shell">
+    <nav class="rail" aria-label="Navigation" id="rail"></nav>
+    <div class="main">
+      <header class="top" id="top"></header>
+      <div class="notice" id="notice" hidden></div>
+      <main class="view" id="view" tabindex="-1"></main>
+    </div>
+    <aside class="drawer" id="drawer" hidden role="dialog" aria-modal="false" aria-labelledby="drawer-title"></aside>
+  </div>
+  <script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

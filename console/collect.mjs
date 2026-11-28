@@ -6,10 +6,10 @@ import {
 } from '../shared/fiche.js';
 import { evaluate, mergePolicy } from '../shared/rules.js';
 
-export function makeApiFetch({ baseUrl, apiKey }) {
+export function makeApiFetch({ baseUrl, apiKey, fetchFn = fetch }) {
   const root = baseUrl.replace(/\/+$/, '');
   return async function fetchJson(path) {
-    const res = await fetch(root + path, { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } });
+    const res = await fetchFn(root + path, { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       const err = new Error(`${res.status} ${path}`);

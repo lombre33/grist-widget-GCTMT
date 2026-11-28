@@ -6,6 +6,7 @@ import { Theme } from '../kit/js/theme.js';
 import { icon } from '../shared/icons.js';
 import { RULE_STRINGS, alertText } from '../shared/rules-i18n.js';
 import { evaluate, mergePolicy, countBySeverity, SEVERITIES } from '../shared/rules.js';
+import { decodePolicy } from '../shared/policy-url.js';
 import { STRINGS } from './strings.js';
 import { collect, dateLastAction } from './collect.js';
 import { blindRulesStatus, planBlindRules, validAccountEmail } from './acl.js';
@@ -26,18 +27,26 @@ const S = {
 };
 
 // ---------- Configuration : l'adresse de la console et la clé de la probe ----------
+// Deux façons de relier la probe à la DSI, selon l'adresse du widget :
+//  - `grist` + `share` (+ `policy`) : la console est un document Grist, la probe dépose sa fiche dans un formulaire publié ;
+//  - `console` + `key` : la console est un serveur Ground Control.
+const isSecure = url => /^https:\/\//.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url);
+
 function readCfg() {
-  const q = new URLSearchParams(location.search);
   let stored = {};
   try { stored = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch { /* stockage indisponible */ }
-  const url = (q.get('console') || stored.url || '').trim().replace(/\/+$/, '');
-  const key = (q.get('key') || stored.key || '').trim();
+  const q = new URLSearchParams(location.search.length > 1 ? location.search : (stored.query || ''));
+  const url = (q.get('console') || '').trim().replace(/\/+$/, '');
+  const key = (q.get('key') || '').trim();
+  const grist = (q.get('grist') || '').trim().replace(/\/+$/, '');
+  const share = (q.get('share') || '').trim();
   const account = (q.get('account') || '').trim();
-  const secure = /^https:\/\//.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url);
-  return { url: secure ? url : '', key, account };
+  const mode = url && key && isSecure(url) ? 'console' : grist && share && isSecure(grist) ? 'grist' : null;
+  return { mode, url, key, grist, share, table: q.get('table') || 'Fiches', account, policy: decodePolicy(q.get('policy')) };
 }
-function saveCfg(url, key) {
-  try { localStorage.setItem(CFG_KEY, JSON.stringify({ url, key })); } catch { /* stockage indisponible */ }
+// La personne colle l'adresse complète donnée par la DSI : on en garde les paramètres.
+function saveCfg(address) {
+  try { localStorage.setItem(CFG_KEY, JSON.stringify({ query: new URL(address.trim()).search })); return true; } catch { return false; }
 }
 
 async function consoleCall(path, options = {}) {
@@ -70,7 +79,8 @@ async function run() {
     }
 
     S.alerts = []; S.alertsFrom = 'local';
-    if (S.cfg.url && S.cfg.key) {
+    if (S.cfg.mode === 'grist') S.policy = S.cfg.policy;
+    if (S.cfg.mode === 'console') {
       try {
         const info = await consoleCall(`/api/probe/policy?docId=${encodeURIComponent(fiche.docId || '')}`);
         S.policy = mergePolicy(info.policy);
@@ -78,7 +88,7 @@ async function run() {
     }
     const policy = mergePolicy(S.policy || {});
     S.alerts = evaluate(fiche, policy);
-    if (S.cfg.url && S.cfg.key && S.policy) await send();
+    if (S.cfg.mode === 'console' ? S.policy : S.cfg.mode === 'grist') await send();
   } catch (e) {
     S.error = e.message || String(e);
   }
@@ -87,8 +97,29 @@ async function run() {
   render();
 }
 
-async function send() {
+const SENT_KEY = id => `gc_sent_${id}`;
+const DAY_MS = 24 * 3600 * 1000;
+
+// Dans le Grist de la DSI, chaque dépôt ajoute une ligne : on ne dépose que si la fiche a changé, ou une fois par jour.
+async function sendToGrist(force) {
+  const fiche = S.fiche;
+  const hash = JSON.stringify({ ...fiche, collectedAt: null });
+  let stored = null;
+  try { stored = JSON.parse(localStorage.getItem(SENT_KEY(fiche.docId)) || 'null'); } catch { /* stockage indisponible */ }
+  if (!force && stored && stored.hash === hash && Date.now() - Date.parse(stored.at) < DAY_MS) { S.send = { at: stored.at, ok: true }; return; }
+  const at = new Date().toISOString();
+  const res = await fetch(`${S.cfg.grist}/api/s/${encodeURIComponent(S.cfg.share)}/tables/${encodeURIComponent(S.cfg.table)}/records`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ records: [{ fields: { DocId: fiche.docId, Source: 'probe', RecuLe: at, Fiche: JSON.stringify(fiche) } }] }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  try { localStorage.setItem(SENT_KEY(fiche.docId), JSON.stringify({ hash, at })); } catch { /* stockage indisponible */ }
+  S.send = { at, ok: true };
+}
+
+async function send(force = false) {
   try {
+    if (S.cfg.mode === 'grist') { await sendToGrist(force); return; }
     const answer = await consoleCall('/api/probe', { method: 'POST', body: JSON.stringify(S.fiche) });
     S.send = { at: new Date().toISOString(), ok: true };
     if (Array.isArray(answer.alerts)) { S.alerts = answer.alerts; S.alertsFrom = 'console'; }
@@ -97,7 +128,7 @@ async function send() {
   }
 }
 
-async function sendNow() { S.busy = true; render(); await send(); S.busy = false; render(); }
+async function sendNow() { S.busy = true; render(); await send(true); S.busy = false; render(); }
 
 // ---------- Installation : les deux règles du compte d'inventaire ----------
 async function installRules() {
@@ -122,7 +153,7 @@ function installState() {
 }
 
 function statusOf() {
-  if (!S.cfg?.url || !S.cfg?.key) return 'noConsole';
+  if (!S.cfg?.mode) return 'noConsole';
   if (!S.owner) return 'partial';
   const { rules, invited } = installState();
   return rules?.complete && invited?.role === 'viewers' && S.send?.ok ? 'active' : 'todo';
@@ -156,7 +187,7 @@ function renderTabs() {
 function renderAlerts() {
   const out = [];
   if (!S.owner && S.fiche) out.push(note('info', t('p.notOwner')));
-  if (S.alertsFrom === 'local' && S.fiche) out.push(note('info', t('p.alerts.local')));
+  if (S.alertsFrom === 'local' && !S.policy && S.fiche) out.push(note('info', t('p.alerts.local')));
   if (!S.alerts.length) {
     out.push(h('div', { class: 'card empty' }, icon('check', { size: 28 }), t('p.alerts.none')));
     return out;
@@ -182,7 +213,7 @@ async function copyEmail(email) {
 
 function renderSetup() {
   const out = [];
-  if (!S.cfg.url || !S.cfg.key) return [renderConfigForm()];
+  if (!S.cfg.mode) return [renderConfigForm()];
   if (!S.owner) out.push(note('warn', t('p.notOwner')));
   const { email, rules, invited } = installState();
   if (!validAccountEmail(email)) out.push(note('warn', t('p.noAccount')));
@@ -212,12 +243,11 @@ function renderSetup() {
 }
 
 function renderConfigForm() {
-  const url = h('input', { id: 'cfg-url', type: 'url', placeholder: 'https://', value: S.cfg.url, spellcheck: 'false', autocomplete: 'off' });
-  const key = h('input', { id: 'cfg-key', type: 'password', value: S.cfg.key, spellcheck: 'false', autocomplete: 'off' });
-  return h('form', { class: 'p-form', on: { submit: e => { e.preventDefault(); saveCfg(url.value.trim().replace(/\/+$/, ''), key.value.trim()); S.cfg = readCfg(); run(); } } },
+  const address = h('input', { id: 'cfg-url', type: 'url', placeholder: 'https://…/probe/index.html?…', spellcheck: 'false', autocomplete: 'off' });
+  const bad = h('p', { class: 'p-lead', role: 'alert' });
+  return h('form', { class: 'p-form', on: { submit: e => { e.preventDefault(); if (!saveCfg(address.value)) { bad.textContent = t('p.cfg.bad'); return; } S.cfg = readCfg(); if (!S.cfg.mode) { bad.textContent = t('p.cfg.bad'); return; } run(); } } },
     h('div', {}, h('strong', {}, t('p.cfg.title')), h('p', { class: 'p-lead' }, t('p.cfg.help'))),
-    h('div', {}, h('label', { for: 'cfg-url' }, t('p.cfg.url')), url),
-    h('div', {}, h('label', { for: 'cfg-key' }, t('p.cfg.key')), key),
+    h('div', {}, h('label', { for: 'cfg-url' }, t('p.cfg.url')), address, bad),
     h('div', {}, h('button', { class: 'btn btn-primary', type: 'submit' }, icon('check'), t('p.cfg.save'))));
 }
 

@@ -1,11 +1,12 @@
 // Console Ground Control : interface (POC V0.5). Aucune dépendance ; le DOM se construit avec h() du kit, jamais avec du HTML en texte.
-import { h } from '/kit/js/dom.js';
-import { I18n } from '/kit/js/i18n.js';
-import { Theme } from '/kit/js/theme.js';
-import { icon } from '/shared/icons.js';
-import { RULE_STRINGS, alertText } from '/shared/rules-i18n.js';
-import { STRINGS } from '/strings.js';
-import { RULE_IDS, SEVERITIES, hostMatches, countBySeverity } from '/shared/rules.js';
+import { h } from '../../kit/js/dom.js';
+import { I18n } from '../../kit/js/i18n.js';
+import { Theme } from '../../kit/js/theme.js';
+import { icon } from '../../shared/icons.js';
+import { RULE_STRINGS, alertText } from '../../shared/rules-i18n.js';
+import { STRINGS } from './strings.js';
+import { RULE_IDS, SEVERITIES, hostMatches, countBySeverity } from '../../shared/rules.js';
+import { encodePolicy } from '../../shared/policy-url.js';
 
 Theme.init({ storageKey: 'gc_theme' });
 I18n.add(STRINGS);
@@ -15,32 +16,32 @@ I18n.translateDom();
 const t = (k, v) => I18n.t(k, v);
 
 const $ = id => document.getElementById(id);
-const S = { data: null, view: 'docs', filter: 'all', query: '', openDoc: null, showIgnored: false, ruleFilter: '', draft: null, savedNote: false, busy: false };
+const S = { data: null, loadError: null, settingsNote: null, view: 'docs', filter: 'all', query: '', openDoc: null, showIgnored: false, ruleFilter: '', draft: null, savedNote: false, busy: false };
 const VIEWS = ['docs', 'alerts', 'widgets', 'rules', 'probes'];
 const NAV_ICON = { docs: 'docs', alerts: 'alert', widgets: 'widget', rules: 'rules', probes: 'probe' };
 const SEV_ICON = { critical: 'alert', warn: 'alert', info: 'info' };
 
-async function api(path, options = {}) {
-  const res = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
-  if (!res.ok) throw new Error(`${res.status}`);
-  return res.json();
-}
+// Le fond : le serveur Node (index.html) ou le document Grist de la DSI (widget.html, data-mode="grist").
+const MODE = document.documentElement.dataset.mode === 'grist' ? 'grist' : 'http';
+if (MODE === 'grist') window.grist.ready({ requiredAccess: 'full' });
+const backend = MODE === 'grist'
+  ? (await import('./backend-grist.js')).createGristBackend({ grist: window.grist })
+  : (await import('./backend-http.js')).createHttpBackend();
 
 async function refresh() {
-  S.data = await api('/api/state');
+  try { S.data = await backend.load(); S.loadError = null; } catch (e) { S.loadError = e.message || String(e); }
   render();
   return S.data;
 }
 
-let poll = null;
 async function collect() {
-  S.busy = true; render();
-  await api('/api/collect', { method: 'POST' });
-  clearInterval(poll);
-  poll = setInterval(async () => {
-    const d = await refresh();
-    if (!d.collecting) { clearInterval(poll); S.busy = false; render(); }
-  }, 700);
+  S.busy = true; S.data = { ...S.data, error: null }; render();
+  try {
+    S.data = await backend.collect(d => { S.data = d; render(); }) || S.data;
+  } catch (e) {
+    S.data = { ...S.data, error: e.message === 'config' ? t('top.needConfig') : e.message };
+  }
+  S.busy = false; render();
 }
 
 const fmtDate = iso => (iso ? new Date(iso).toLocaleString(I18n.language, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
@@ -77,6 +78,8 @@ function renderRail() {
   );
 }
 
+const setupMissingNow = () => S.data?.setup?.missing.length > 0;
+
 function renderTop() {
   const d = S.data;
   const collecting = d?.collecting || S.busy;
@@ -87,12 +90,13 @@ function renderTop() {
     h('div', { class: 'status' }, status, d?.demo ? h('span', { class: 'chip chip-info' }, t('top.demo')) : null),
     h('button', { class: 'btn btn-icon btn-quiet', 'aria-label': t('top.theme'), title: t('top.theme'), on: { click: () => Theme.set(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark') } }, icon('moon')),
     h('button', { class: 'btn btn-quiet', title: t('top.lang'), on: { click: () => { I18n.store(I18n.language === 'fr' ? 'en' : 'fr'); location.reload(); } } }, I18n.language === 'fr' ? 'EN' : 'FR'),
-    h('button', { class: 'btn btn-primary', disabled: collecting || !d?.configured, on: { click: collect } }, icon('refresh'), t('top.collect')),
+    h('button', { class: 'btn btn-primary', disabled: collecting || !d?.configured || setupMissingNow(), on: { click: collect } }, icon('refresh'), t('top.collect')),
   );
   const notice = $('notice');
-  notice.hidden = !(d && (!d.configured || d.error));
+  const setupMissing = d?.setup?.missing.length > 0;
+  notice.hidden = !(d && (!d.configured || d.error || setupMissing));
   notice.classList.toggle('is-error', Boolean(d?.error));
-  notice.textContent = d?.error || (!d?.configured ? t('top.notConfigured') : '');
+  notice.textContent = d?.error || (setupMissing ? t('top.needSetup') : !d?.configured ? t(MODE === 'grist' ? 'top.notConfiguredGrist' : 'top.notConfigured') : '');
 }
 
 // ---------- Vue Documents ----------
@@ -203,7 +207,7 @@ function renderAlerts(view) {
 }
 
 async function ignore(a) {
-  S.data = await api('/api/alerts/ignore', { method: 'POST', body: JSON.stringify({ key: a.key, ignored: !a.ignored }) });
+  S.data = await backend.setIgnored(a.key, !a.ignored);
   render();
 }
 
@@ -240,7 +244,7 @@ function renderWidgets(view) {
 async function trustHost(host) {
   const policy = structuredClone(S.data.policy);
   if (!policy.trustedWidgetHosts.includes(host)) policy.trustedWidgetHosts.push(host);
-  S.data = await api('/api/policy', { method: 'PUT', body: JSON.stringify(policy) });
+  S.data = await backend.savePolicy(policy);
   S.draft = null;
   render();
 }
@@ -278,31 +282,83 @@ function renderRules(view) {
 }
 
 async function saveRules() {
-  S.data = await api('/api/policy', { method: 'PUT', body: JSON.stringify(S.draft) });
+  S.data = await backend.savePolicy(S.draft);
   S.draft = null; S.savedNote = true;
   render();
 }
 
 // ---------- Vue Probes ----------
+// L'adresse de la probe : la page probe/index.html à côté de cette console, avec ce qu'il lui faut pour déposer sa fiche.
+function probeAddress(d) {
+  const base = new URL('../../probe/index.html', location.href).href;
+  if (MODE !== 'grist') return `${base}?console=${encodeURIComponent(location.origin)}&key=<PROBE_SECRET>`;
+  const st = d.settings || {};
+  if (!st.shareOrigin || !st.shareKey) return '';
+  const q = new URLSearchParams({ grist: st.shareOrigin, share: st.shareKey, policy: encodePolicy(d.policy) });
+  if (d.policy.dsiAccountEmail) q.set('account', d.policy.dsiAccountEmail);
+  return `${base}?${q}`;
+}
+
+// « https://docs.getgrist.com/forms/KEY/12 » : l'origine et la clé de partage du formulaire publié.
+function parseFormLink(link) {
+  try {
+    const u = new URL(link.trim());
+    const m = /^(.*?)\/forms\/([^/]+)\/\d+/.exec(u.pathname);
+    return m ? { origin: u.origin + m[1], key: m[2] } : null;
+  } catch { return null; }
+}
+
+function gristSetupSections(d) {
+  const st = d.settings || {};
+  const out = [];
+  if (d.setup?.missing.length) {
+    out.push(h('section', { class: 'section' }, h('h2', {}, t('probes.prepare.title')),
+      h('div', { class: 'card fields' }, h('p', { class: 'muted' }, t('probes.prepare.help')),
+        h('div', {}, h('button', { class: 'btn btn-primary', on: { click: async () => { S.data = await backend.prepare(); render(); } } }, icon('plus'), t('probes.prepare.do'))))));
+    return out;
+  }
+  const apiUrl = h('input', { id: 's-api', type: 'text', spellcheck: 'false', autocomplete: 'off', value: st.gristUrl || '' });
+  const apiKey = h('input', { id: 's-key', type: 'password', spellcheck: 'false', autocomplete: 'off', value: st.apiKey || '' });
+  const form = h('input', { id: 's-form', type: 'text', spellcheck: 'false', autocomplete: 'off', value: st.formLink || '' });
+  const msg = h('span', { class: 'muted', role: 'status' }, S.settingsNote || '');
+  const save = async () => {
+    const parsed = form.value.trim() ? parseFormLink(form.value) : null;
+    if (form.value.trim() && !parsed) { S.settingsNote = t('probes.set.formBad'); msg.textContent = S.settingsNote; return; }
+    S.data = await backend.saveSettings({ gristUrl: apiUrl.value.trim(), apiKey: apiKey.value.trim(), formLink: form.value.trim(), shareOrigin: parsed?.origin || '', shareKey: parsed?.key || '' });
+    S.settingsNote = t('probes.set.saved'); render();
+  };
+  out.push(h('section', { class: 'section' }, h('h2', {}, t('probes.settings.title')),
+    h('div', { class: 'card fields' },
+      h('div', { class: 'field' }, h('strong', {}, t('probes.set.apiTitle')), h('p', { class: 'help' }, t('probes.set.apiHelp'))),
+      h('div', { class: 'field' }, h('label', { for: 's-api' }, t('probes.set.apiUrl')), apiUrl),
+      h('div', { class: 'field' }, h('label', { for: 's-key' }, t('probes.set.apiKey')), apiKey),
+      h('div', { class: 'field' }, h('strong', {}, t('probes.set.formTitle')), h('p', { class: 'help' }, t('probes.set.formHelp'))),
+      h('div', { class: 'field' }, h('label', { for: 's-form' }, t('probes.set.formLink')), form,
+        st.shareOrigin ? h('p', { class: 'help' }, icon('check', { size: 12 }), ' ', t('probes.set.formOk', { origin: st.shareOrigin })) : null),
+      h('div', { class: 'save-bar' }, h('button', { class: 'btn btn-primary', on: { click: save } }, icon('check'), t('probes.set.save')), msg))));
+  return out;
+}
+
 function renderProbes(view) {
   const d = S.data;
   const withProbe = d.docs.filter(f => f.source !== 'console');
   const without = d.docs.filter(f => f.source === 'console');
-  const probeUrl = 'https://lombre33.github.io/grist-widget-GCTMT/probe/index.html';
+  const probeUrl = probeAddress(d);
   const copy = text => navigator.clipboard?.writeText(text);
   const list = (docs, withDate) => docs.length === 0 ? h('div', { class: 'empty' }, withDate ? t('probes.noneSeen') : icon('check', { size: 28 }))
     : h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, t('probes.docCol')), withDate ? h('th', { scope: 'col' }, t('probes.lastSeen')) : null)),
       h('tbody', {}, docs.map(f => h('tr', { class: 'row', tabindex: 0, on: { click: () => openDrawer(f.docId), keydown: e => { if (e.key === 'Enter') openDrawer(f.docId); } } },
         h('td', {}, h('div', { class: 'name' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
-        withDate ? h('td', {}, fmtDate(f.probe?.collectedAt)) : null))));
+        withDate ? h('td', {}, fmtDate(f.probe?.collectedAt || f.collectedAt)) : null))));
   view.append(
     h('h1', {}, t('probes.title')),
     h('p', { class: 'sub' }, t('probes.sub')),
+    ...(MODE === 'grist' ? gristSetupSections(d) : []),
     h('section', { class: 'section' }, h('h2', {}, t('probes.steps')),
       h('div', { class: 'card' },
         h('ol', { class: 'steps' }, [1, 2, 3, 4].map(n => h('li', {}, t(`probes.step${n}`)))),
-        h('div', { class: 'copy-row' }, h('span', { class: 'muted' }, t('probes.url')), h('code', {}, probeUrl), h('button', { class: 'btn btn-sm', 'aria-label': t('probes.url'), on: { click: () => copy(probeUrl) } }, icon('copy', { size: 14 }))),
-        h('p', { class: 'muted copy-row' }, icon('info', { size: 14 }), t('probes.secretNote')))),
+        h('div', { class: 'copy-row' }, h('span', { class: 'muted' }, t('probes.url')), h('code', {}, probeUrl || '—'), h('button', { class: 'btn btn-sm', 'aria-label': t('probes.url'), on: { click: () => copy(probeUrl) } }, icon('copy', { size: 14 }))),
+        h('p', { class: 'muted copy-row' }, icon('info', { size: 14 }), t(MODE === 'grist' ? (probeUrl ? 'probes.urlGrist' : 'probes.urlNeedForm') : 'probes.secretNote')))),
     h('section', { class: 'section' }, h('h2', {}, `${t('probes.installed')} (${withProbe.length})`), h('div', { class: 'card table-wrap' }, list(withProbe, true))),
     h('section', { class: 'section' }, h('h2', {}, `${t('probes.missing')} (${without.length})`), h('div', { class: 'card table-wrap' }, list(without, false))),
   );
@@ -390,4 +446,5 @@ function render() {
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.openDoc) closeDrawer(); });
 await refresh();
-if (S.data.collecting) { S.busy = true; poll = setInterval(async () => { const d = await refresh(); if (!d.collecting) { clearInterval(poll); S.busy = false; render(); } }, 700); }
+if (S.data?.setup?.missing.length) S.view = 'probes';
+render();

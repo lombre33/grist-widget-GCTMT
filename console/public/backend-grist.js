@@ -1,0 +1,128 @@
+// Le fond de la console quand elle est un widget dans un document Grist dédié à la DSI : sans serveur.
+// Les fiches, la politique, les alertes vues et les réglages sont des tables de ce document. La collecte par l'API se fait depuis le navigateur de la personne de la DSI.
+// `grist` est injecté (le vrai objet, ou un faux dans les essais).
+import { buildSnapshot, cleanProbeFiche } from '../../shared/snapshot.js';
+import { mergePolicy, DEFAULT_POLICY } from '../../shared/rules.js';
+import { collectAll, makeApiFetch } from '../collect.mjs';
+import { makeDemoFetch } from '../demo.mjs';
+
+// Les tables du document. Tout est du texte : la fiche est un JSON, lisible et corrigeable à la main.
+export const SCHEMA = {
+  Fiches: ['DocId', 'Source', 'RecuLe', 'Fiche'],
+  Politique: ['Cle', 'Valeur'],
+  Alertes: ['Cle', 'VueLe', 'Ignoree'],
+  Reglages: ['Cle', 'Valeur'],
+};
+
+const parse = (text, fallback = null) => { try { return JSON.parse(text); } catch { return fallback; } };
+
+export function createGristBackend({ grist, fetchFn = fetch }) {
+  const table = async name => {
+    try {
+      const c = await grist.docApi.fetchTable(name);
+      return c.id.map((id, i) => Object.fromEntries(Object.keys(c).map(k => [k, c[k][i]])));
+    } catch { return null; }
+  };
+  const apply = actions => grist.docApi.applyUserActions(actions);
+  const bulkAdd = (name, rows) => (rows.length ? [['BulkAddRecord', name, rows.map(() => null), Object.fromEntries(SCHEMA[name].map(c => [c, rows.map(r => r[c] ?? '')]))]] : []);
+
+  async function readAll() {
+    const names = Object.keys(SCHEMA);
+    const rows = await Promise.all(names.map(table));
+    return Object.fromEntries(names.map((n, i) => [n, rows[i]]));
+  }
+
+  const settingsOf = rows => Object.fromEntries((rows || []).map(r => [r.Cle, r.Valeur]));
+
+  async function upsertKeyed(name, keyValue, valueColumn, value, rows) {
+    const existing = (rows || []).find(r => r.Cle === keyValue);
+    if (existing) { if (existing[valueColumn] !== value) await apply([['UpdateRecord', name, existing.id, { [valueColumn]: value }]]); }
+    else await apply(bulkAdd(name, [{ Cle: keyValue, [valueColumn]: value }]));
+  }
+
+  async function load() {
+    const t = await readAll();
+    const missing = Object.keys(SCHEMA).filter(k => !t[k]);
+    const settings = settingsOf(t.Reglages);
+    const policy = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
+    const acked = {};
+    for (const r of t.Alertes || []) acked[r.Cle] = { firstSeen: r.VueLe, ignored: r.Ignoree === '1' };
+
+    // La fiche la plus récente de chaque document et de chaque source.
+    const entries = {};
+    const rows = [...(t.Fiches || [])].sort((a, b) => String(a.RecuLe).localeCompare(String(b.RecuLe)));
+    for (const r of rows) {
+      const raw = parse(r.Fiche);
+      if (!raw) continue;
+      try {
+        const fiche = r.Source === 'probe' ? cleanProbeFiche(raw) : raw;
+        if (!fiche.docId) continue;
+        (entries[fiche.docId] ||= {})[r.Source === 'probe' ? 'probe' : 'console'] = fiche;
+      } catch { /* fiche invalide : ignorée */ }
+    }
+    const snap = buildSnapshot({ entries, policy, acked });
+    if (snap.added.length && !missing.length) {
+      const now = new Date().toISOString();
+      await apply(bulkAdd('Alertes', snap.added.map(Cle => ({ Cle, VueLe: now, Ignoree: '' }))));
+    }
+    const lastCollect = rows.filter(r => r.Source === 'console').map(r => r.RecuLe).sort().pop() || null;
+    return {
+      mode: 'grist', docs: snap.docs, alerts: snap.alerts, policy, collectedAt: lastCollect, collecting: false, progress: null, error: null,
+      demo: settings.gristUrl === 'demo', configured: Boolean(settings.gristUrl && (settings.gristUrl === 'demo' || settings.apiKey)),
+      probeCount: new Set(Object.keys(entries).filter(id => entries[id].probe)).size,
+      setup: { missing }, settings,
+    };
+  }
+
+  return {
+    mode: 'grist',
+    load,
+    // Crée les tables de la console dans ce document.
+    async prepare() {
+      const t = await readAll();
+      const actions = Object.keys(SCHEMA).filter(k => !t[k]).map(name => ['AddTable', name, SCHEMA[name].map(id => ({ id, type: 'Text' }))]);
+      if (actions.length) await apply(actions);
+      return load();
+    },
+    async saveSettings(values) {
+      const t = await readAll();
+      for (const [k, v] of Object.entries(values)) await upsertKeyed('Reglages', k, 'Valeur', String(v ?? ''), t.Reglages);
+      return load();
+    },
+    async savePolicy(policy) {
+      const t = await readAll();
+      await upsertKeyed('Politique', 'policy', 'Valeur', JSON.stringify(mergePolicy(policy)), t.Politique);
+      return load();
+    },
+    async setIgnored(key, ignored) {
+      const t = await readAll();
+      const row = (t.Alertes || []).find(r => r.Cle === key);
+      if (row) await apply([['UpdateRecord', 'Alertes', row.id, { Ignoree: ignored ? '1' : '' }]]);
+      return load();
+    },
+    // Collecte par l'API depuis le navigateur : l'instance et la clé du compte de service sont dans « Réglages » (document privé de la DSI). « demo » : le jeu de démonstration.
+    async collect(onChange) {
+      const t = await readAll();
+      const s = settingsOf(t.Reglages);
+      if (!s.gristUrl || (s.gristUrl !== 'demo' && !s.apiKey)) throw new Error('config');
+      const fetchJson = s.gristUrl === 'demo' ? makeDemoFetch() : makeApiFetch({ baseUrl: s.gristUrl, apiKey: s.apiKey, fetchFn });
+      const policy = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
+      const base = await load();
+      const result = await collectAll(fetchJson, {
+        gristUrl: s.gristUrl === 'demo' ? 'https://grist.exemple.fr' : s.gristUrl, policy,
+        onProgress: (done, total) => onChange?.({ ...base, collecting: true, progress: { done, total } }),
+      });
+      // Une ligne par document pour la source « console » : on met à jour la ligne existante, on ajoute les autres.
+      const existing = new Map((t.Fiches || []).filter(r => r.Source === 'console').map(r => [r.DocId, r.id]));
+      const actions = []; const fresh = [];
+      for (const f of result.docs) {
+        const row = { DocId: f.docId, Source: 'console', RecuLe: result.collectedAt, Fiche: JSON.stringify(f) };
+        if (existing.has(f.docId)) actions.push(['UpdateRecord', 'Fiches', existing.get(f.docId), { RecuLe: row.RecuLe, Fiche: row.Fiche }]); else fresh.push(row);
+      }
+      await apply([...actions, ...bulkAdd('Fiches', fresh)]);
+      const done = await load();
+      onChange?.(done);
+      return done;
+    },
+  };
+}

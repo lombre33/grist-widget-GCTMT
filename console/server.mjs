@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { collectAll, makeApiFetch } from './collect.mjs';
 import { makeDemoFetch } from './demo.mjs';
 import { evaluate, mergePolicy, DEFAULT_POLICY, RULE_IDS, SEVERITIES } from '../shared/rules.js';
+import { cleanProbeFiche, mergedFiche as mergeEntry, buildSnapshot } from '../shared/snapshot.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -45,33 +46,12 @@ async function save() { await writeJson('state.json', { docs: state.docs, probes
 
 async function getPolicy() { return mergePolicy(await readJson('policy.json', DEFAULT_POLICY)); }
 
-// Pour un document, la console préfère sa propre fiche (le compte de service voit le nom, le workspace, la date) et complète avec celle de la probe (sa date de dernière action, ce que le compte n'a pas pu lire).
-function mergedFiche(docId) {
-  const entry = state.docs[docId];
-  if (!entry) return null;
-  const { console: c, probe: p } = entry;
-  if (!c) return { ...p, source: 'probe' };
-  if (!p) return { ...c, source: 'console' };
-  const out = { ...c, source: 'console+probe' };
-  for (const key of ['widgets', 'access', 'acl', 'shares', 'tables', 'pages']) if (out[key] == null && p[key] != null) out[key] = p[key];
-  out.probe = { collectedAt: p.collectedAt, lastAction: p.lastAction, lastActionAt: p.lastActionAt || null, collectedBy: p.collectedBy };
-  out.lastActionAt = p.lastActionAt || null;
-  if (out.missing?.length) out.missing = out.missing.filter(k => out[k] == null);
-  return out;
-}
+const mergedFiche = docId => mergeEntry(state.docs[docId]);
 
 async function snapshot() {
   const policy = await getPolicy();
-  const docs = Object.keys(state.docs).map(mergedFiche).filter(Boolean);
-  const alerts = docs.flatMap(f => evaluate(f, policy));
-  const now = new Date().toISOString();
-  for (const a of alerts) {
-    const key = `${a.docId}|${a.rule}|${JSON.stringify(a.params)}`;
-    if (!state.ackedAlerts[key]) state.ackedAlerts[key] = { firstSeen: now, ignored: false };
-    a.firstSeen = state.ackedAlerts[key].firstSeen;
-    a.ignored = state.ackedAlerts[key].ignored;
-    a.key = key;
-  }
+  const { docs, alerts, added } = buildSnapshot({ entries: state.docs, policy, acked: state.ackedAlerts });
+  if (added.length) await save();
   return { docs, alerts, policy, collectedAt: state.collectedAt, collecting: state.collecting, progress: state.progress, error: state.error, demo: DEMO, configured: DEMO || Boolean(GRIST_URL && API_KEY), probeCount: Object.keys(state.probes).length };
 }
 
@@ -116,13 +96,6 @@ async function body(req) {
 const probeCors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, X-Probe-Secret', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Private-Network': 'true' };
 
 function consoleAuthorized(req) { return !CONSOLE_TOKEN || req.headers.authorization === `Bearer ${CONSOLE_TOKEN}`; }
-
-function cleanProbeFiche(f) {
-  if (!f || typeof f !== 'object' || typeof f.docId !== 'string' || f.docId.length > 64) throw Object.assign(new Error('fiche invalide'), { status: 400 });
-  // La probe ne doit jamais envoyer de donnée : on ne garde que les champs connus de la fiche.
-  const keep = ['version', 'docId', 'name', 'collectedAt', 'collectedBy', 'tables', 'pages', 'widgets', 'access', 'acl', 'shares', 'webhooks', 'lastAction', 'lastActionAt', 'updatedAt', 'missing', 'errors', 'viewerRole', 'probeVersion'];
-  return Object.fromEntries(keep.filter(k => k in f).map(k => [k, f[k]]));
-}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -172,10 +145,10 @@ const server = http.createServer(async (req, res) => {
     let file;
     if (url.pathname === '/' ) file = path.join(here, 'public', 'index.html');
     else if (url.pathname.startsWith('/shared/')) file = path.join(root, url.pathname);
-    else if (url.pathname.startsWith('/kit/') || url.pathname.startsWith('/probe/') || url.pathname.startsWith('/maquette/') || url.pathname.startsWith('/console/public/')) file = path.join(root, url.pathname);
+    else if (url.pathname.startsWith('/kit/') || url.pathname.startsWith('/probe/') || url.pathname.startsWith('/maquette/') || url.pathname.startsWith('/console/public/') || url.pathname === '/console/collect.mjs' || url.pathname === '/console/demo.mjs') file = path.join(root, url.pathname);
     else file = path.join(here, 'public', url.pathname);
     const resolved = path.resolve(file);
-    const allowed = [path.join(here, 'public'), path.join(root, 'shared'), path.join(root, 'probe'), path.join(root, 'maquette'), path.join(root, 'kit', 'js'), path.join(root, 'kit', 'css')].some(d => resolved.startsWith(d + path.sep));
+    const allowed = [path.join(here, 'public'), path.join(root, 'shared'), path.join(root, 'probe'), path.join(root, 'maquette'), path.join(root, 'kit', 'js'), path.join(root, 'kit', 'css')].some(d => resolved.startsWith(d + path.sep)) || [path.join(here, 'collect.mjs'), path.join(here, 'demo.mjs')].includes(resolved);
     if (!allowed || !existsSync(resolved)) return send(res, 404, 'introuvable');
     res.writeHead(200, { 'Content-Type': MIME[path.extname(resolved)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(await readFile(resolved));

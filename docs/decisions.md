@@ -21,7 +21,20 @@
 - La date de dernière action est observée (numéro d'action vu + heure), faute de date dans l'API.
 - Les écrans V2 (éditeur de règles, conformité, dérogations, bandeau dans le document) sont dans la maquette ; le POC ne contient que les gravités, les hôtes de confiance, les domaines internes et le compte de la DSI.
 
+## Console dans un Grist dédié (28/11/2026, 15:11)
+
+Décision d'Antoine : la version DSI tourne sur un **Grist dédié**, pas sur un serveur.
+
+- La console est un widget (`console/public/widget.html`) dans un document de la DSI. Ses données sont quatre tables : `Fiches` (une ligne par document et par source), `Politique`, `Alertes` (vues et ignorées), `Reglages` (instance, clé du compte de service, lien du formulaire).
+- La collecte par l'API se fait depuis le navigateur de la personne de la DSI. Risque connu : CORS de l'instance à inventorier. Repli : la variante serveur Node, gardée.
+- Les probes déposent leur fiche par un **formulaire publié** du Grist de la DSI, sans compte. Le serveur disparaît, la clé de partage du formulaire remplace `PROBE_SECRET`.
+- La politique voyage dans l'adresse de la probe (paramètre `policy`) : un changement de règle demande de recopier l'adresse. Piste : une page publiée du Grist de la DSI qui sert la politique.
+- La probe ne dépose que si sa fiche a changé ou une fois par jour : chaque dépôt ajoute une ligne.
+
 ## Backlog
+
+- Servir la politique aux probes sans recopier l'adresse (page publiée, ou route `/api/s/` en lecture).
+- Purger les anciennes lignes de `Fiches` déposées par les probes.
 
 - Tester sur une instance réelle les points listés dans `guide-mise-en-oeuvre.md`, section 4.
 - Règles personnalisées par périmètre (organisation, espace), délai de mise en conformité, message aux propriétaires, e-mail récapitulatif.

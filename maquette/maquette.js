@@ -122,7 +122,7 @@ function probesScreen() {
   return frame('probes', h('h1', {}, 'Probes'), h('p', { class: 'sub' }, 'Les documents où la probe est posée, et ceux que la DSI ne voit que par le compte d’inventaire.'),
     h('section', { class: 'section' }, h('h2', {}, 'Installer la probe dans un document'),
       h('div', { class: 'card' }, h('ol', { class: 'steps' }, ['Ajoutez un widget personnalisé sur une page, avec l’adresse de la probe, en accès complet.', 'Cliquez sur « Activer l’inventaire » : la probe crée les deux règles du compte.', 'Dans « Partager », invitez le compte d’inventaire en Lecteur.', 'La probe envoie la fiche à la DSI et affiche « Inventaire actif ».'].map(s => h('li', {}, s))),
-        h('div', { class: 'copy-row' }, h('span', { class: 'muted' }, 'Adresse'), h('code', {}, 'https://lombre33.github.io/grist-widget-GCTMT/probe/index.html?console=https://controle.dsi.gouv.fr&key=…'), h('button', { class: 'btn btn-sm' }, icon('copy', { size: 14 }))))),
+        h('div', { class: 'copy-row' }, h('span', { class: 'muted' }, 'Adresse'), h('code', {}, 'https://lombre33.github.io/grist-widget-GCTMT/probe/index.html?grist=…&share=…&policy=…'), h('button', { class: 'btn btn-sm' }, icon('copy', { size: 14 }))))),
     h('section', { class: 'section' }, h('h2', {}, 'Documents avec une probe (2)'), h('div', { class: 'card table-wrap' }, h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', {}, 'Document'), h('th', {}, 'Dernière remontée'))), h('tbody', {}, [['Candidatures stages', 'il y a 4 minutes'], ['Suivi des marchés 2026', 'il y a 2 heures']].map(r => h('tr', { class: 'row' }, h('td', { class: 'name' }, r[0]), h('td', {}, r[1]))))))));
 }
 

@@ -1,0 +1,74 @@
+// Essai de bout en bout, console dans un document Grist : la console (widget.html) lit et écrit un faux document, la probe dépose sa fiche par le « formulaire publié ».
+// Demande Playwright et le serveur de démonstration pour servir les fichiers : DEMO=1 PROBE_SECRET=x node console/server.mjs
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { installMock, makeScenario } from './mock-grist.mjs';
+import { makeFakeDoc } from './fake-doc.mjs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const base = process.env.GC_URL || 'http://localhost:8787';
+const doc = makeFakeDoc();
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 } });
+const problems = [];
+const watch = page => { page.on('console', m => { if (['error', 'warning'].includes(m.type())) problems.push(m.text()); }); page.on('pageerror', e => problems.push(e.message)); };
+
+const stub = `window.grist = { ready() {}, docApi: { fetchTable: n => window.__fetchTable(n), applyUserActions: a => window.__apply(a) } };`;
+async function openConsole() {
+  const page = await ctx.newPage(); watch(page);
+  await page.exposeFunction('__fetchTable', n => doc.fetchTable(n));
+  await page.exposeFunction('__apply', a => doc.applyUserActions(a));
+  await page.route('https://docs.getgrist.com/grist-plugin-api.js', r => r.fulfill({ contentType: 'text/javascript', body: stub }));
+  await page.addInitScript(() => localStorage.setItem('gc_lang', 'fr'));
+  await page.goto(`${base}/console/public/widget.html`);
+  return page;
+}
+
+// 1. La console prépare le document et se règle.
+const con = await openConsole();
+await con.getByText('pas encore préparé').waitFor();
+await con.getByRole('button', { name: 'Créer les tables' }).click();
+await con.locator('#s-api').fill('demo');
+await con.locator('#s-form').fill('https://dsi.example/forms/SHAREKEY/3');
+await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
+await con.getByText('Dépôt reconnu : https://dsi.example').waitFor();
+const probeUrl = await con.locator('.copy-row code').first().textContent();
+assert.match(probeUrl, /\/probe\/index\.html\?grist=https%3A%2F%2Fdsi\.example&share=SHAREKEY&policy=/);
+console.log('console : tables créées, réglages enregistrés, adresse de la probe générée');
+
+// 2. La collecte (démonstration) remplit le document.
+await con.locator('.btn-primary', { hasText: 'Lancer la collecte' }).click();
+await con.getByText('Suivi des marchés 2026').first().waitFor();
+await con.getByRole('button', { name: /Documents/ }).first().click();
+assert.equal(await con.locator('tr.row').count(), 6);
+console.log('console : 6 documents collectés dans le document Grist');
+
+// 3. La probe dépose sa fiche dans le formulaire.
+const probe = await ctx.newPage(); watch(probe);
+const scenario = makeScenario({ owner: true });
+await installMock(probe, scenario);
+const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'Content-Type', 'access-control-allow-methods': 'POST, OPTIONS' };
+let posts = 0;
+await probe.route('https://dsi.example/api/s/SHAREKEY/tables/Fiches/records', r => {
+  if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+  const { records } = JSON.parse(r.request().postData()); posts++;
+  for (const rec of records) doc.submit('Fiches', rec.fields);
+  return r.fulfill({ contentType: 'application/json', headers: cors, body: '{"records":[{"id":1}]}' });
+});
+await probe.addInitScript(() => localStorage.setItem('gc_lang', 'fr'));
+await probe.goto(probeUrl);
+await probe.getByText('Alertes (').waitFor();
+await probe.getByText('Alertes (').click();
+await probe.waitForFunction(() => document.body.textContent.includes('Widget en HTTP'));
+assert.equal(posts, 1);
+await probe.reload(); await probe.getByText('Alertes (').waitFor(); await probe.waitForTimeout(500);
+assert.equal(posts, 1, 'fiche inchangée : pas de nouveau dépôt');
+console.log('probe : fiche déposée une seule fois, alertes affichées avec la politique de l’adresse');
+
+// 4. La console voit la probe.
+await con.reload();
+await con.getByRole('button', { name: /Probes/ }).click();
+await con.getByText('Documents avec une probe (1)').waitFor();
+console.log('console : la probe est listée');
+assert.deepEqual(problems, []);
+await browser.close();
