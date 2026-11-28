@@ -1,0 +1,53 @@
+# Test pas à pas : un Grist de supervision et un document existant
+
+Deux documents : **A**, le Grist dédié de la DSI (la console), et **B**, un document existant qui contient déjà un autre widget personnalisé (la probe y est ajoutée à côté).
+
+Prérequis : le dépôt est public et GitHub Pages est actif (Settings, Pages, branche `main`, dossier racine). Vérifiez dans un navigateur que `https://lombre33.github.io/grist-widget-GCTMT/probe/index.html` répond (elle affiche « Cette page doit s'ouvrir dans Grist »).
+
+## 1. Document A : la console (10 minutes)
+
+1. Créez un document vide.
+2. Ajoutez une page avec un **widget personnalisé**, adresse `https://lombre33.github.io/grist-widget-GCTMT/console/public/widget.html`, accès **complet au document**.
+3. La console demande de préparer le document : cliquez sur **Créer les tables** (`Fiches`, `Politique`, `Alertes`, `Reglages`).
+4. Vue **Règles de sécurité** : renseignez l'**adresse du compte de service** (par exemple `inventaire@dsi.gouv.fr`, une adresse de test suffit pour l'instant), vérifiez les hôtes de confiance et les domaines internes, enregistrez.
+5. Vue **Probes**, « Réglages » : laissez l'instance vide pour l'instant (ou écrivez `demo` pour voir la console avec des documents fictifs : « Lancer la collecte »).
+6. Ajoutez une deuxième page avec un widget **Formulaire** sur la table `Fiches`, avec les quatre champs `DocId`, `Source`, `RecuLe`, `Fiche`. **Publiez** le formulaire et copiez son lien (`…/forms/…/…`).
+7. Collez ce lien dans « Lien du formulaire publié » et enregistrez. Vous devez lire « Dépôt reconnu : … ».
+8. Notez l'**adresse de la probe** affichée plus bas : c'est celle de l'étape suivante.
+
+## 2. Document B : la probe (5 minutes)
+
+Vous devez être **propriétaire** de B.
+
+1. Ajoutez une page (ou une zone) avec un **widget personnalisé**, collez l'adresse de la probe de l'étape 1.8, accès **complet**. Le widget existant reste en place.
+2. La probe s'ouvre sur l'onglet « Installation » (ou « Alertes »). En haut : « À installer ».
+3. Ouvrez l'onglet **Alertes** : vous devez voir les alertes de B, dont le widget existant s'il vient d'un hôte hors de la liste de confiance, ou s'il est en accès complet.
+
+## 3. Vérifier le dépôt (2 minutes)
+
+1. Dans A, ouvrez la table `Fiches` : une ligne `Source = probe` avec le `DocId` de B et un JSON dans `Fiche` doit être apparue.
+2. Ouvrez la console (page 1) : B est dans « Documents », avec son widget existant (adresse, hôte, accès) et ses personnes. « Probes » indique « Documents avec une probe (1) ».
+3. Cherchez dans la colonne `Fiche` : il ne doit y avoir **que** des noms de tables, de pages, de widgets, des adresses e-mail et des règles, aucune donnée de B.
+
+Si la probe affiche **« Envoi impossible : HTTP … »** dans l'onglet Installation, notez le code : le formulaire n'accepte pas le dépôt par l'API, je corrige.
+
+## 4. Les règles du compte (10 minutes, dans B)
+
+1. Onglet **Installation**, étape 1 : cliquez sur **Activer l'inventaire**.
+2. Ouvrez les **Règles d'accès** de Grist (menu du document) : deux règles au mémo « Ground Control : compte d'inventaire » doivent exister. La première (lignes masquées) doit être **avant** la règle par défaut.
+3. Étape 2 : copiez l'adresse du compte, **Partager**, invitez-la en **Lecteur** (utilisez une adresse de test que vous contrôlez). Revenez dans la probe, « Vérifier l'invitation » : l'étape passe en vert et le bandeau devient « Inventaire actif ».
+4. Connectez-vous avec le compte invité (ou « Voir en tant que » dans les règles d'accès) : les tables doivent apparaître **vides**, avec leurs colonnes.
+
+Si « Activer l'inventaire » affiche une erreur, copiez-la : elle vient de Grist et dit quel est le format attendu.
+
+## 5. La collecte par l'API (optionnel, 10 minutes)
+
+1. Dans l'instance de B, créez un compte de service et sa clé (depuis un compte DSI), invitez-le en Lecteur dans B si ce n'est pas fait.
+2. Dans A, vue « Probes », « Réglages » : adresse de l'instance de B et clé. Enregistrez.
+3. « Lancer la collecte » : B doit sortir avec la source « Compte de service et probe ». Une erreur réseau sans code veut dire que l'instance refuse l'appel du navigateur (CORS) : dites-le-moi, je bascule sur la variante serveur.
+4. Dans B, retirez ou modifiez le widget existant, relancez la collecte : la fiche suit.
+
+## 6. À me renvoyer
+
+- Ce qui a marché et ce qui a échoué, avec le message exact de l'étape 3.3 (envoi), 4.1 (règles) ou 5.3 (API).
+- Une capture de la vue « Documents » et du tiroir de B.
