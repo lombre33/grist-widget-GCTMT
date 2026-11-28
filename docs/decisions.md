@@ -32,6 +32,8 @@ Décision d'Antoine : la version DSI tourne sur un **Grist dédié**, pas sur un
 - Le widget crée et publie lui-même le formulaire de dépôt (`CreateViewSection` puis `shareOptions`), le collage du lien reste en repli. Non vérifié sur un vrai Grist.
 - La probe ne dépose que si sa fiche a changé ou une fois par jour : chaque dépôt ajoute une ligne.
 
+- Politique de sécurité des pages : `script-src` autorise `'unsafe-eval'` dans `widget.html` et `probe/index.html`, parce que `grist-plugin-api.js` (hébergé par Grist) appelle `eval`. Sans cela, `window.grist` n'existe pas (constaté au premier essai réel). Seules ces deux pages ont l'exception, la page du serveur Node reste stricte. Piste : héberger une copie du script sans `eval`.
+
 ## Backlog
 
 - Servir la politique aux probes sans recopier l'adresse (page publiée, ou route `/api/s/` en lecture).
