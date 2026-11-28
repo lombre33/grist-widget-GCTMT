@@ -1,0 +1,64 @@
+// Les textes des règles et des alertes, en français et en anglais, au format du kit (I18n.add). Partagés par la console et la probe.
+export const RULE_STRINGS = {
+  'sev.critical': { fr: 'Critique', en: 'Critical' },
+  'sev.warn': { fr: 'À surveiller', en: 'Warning' },
+  'sev.info': { fr: 'Information', en: 'Info' },
+
+  'role.owners': { fr: 'Propriétaire', en: 'Owner' },
+  'role.editors': { fr: 'Éditeur', en: 'Editor' },
+  'role.viewers': { fr: 'Lecteur', en: 'Viewer' },
+  'role.guests': { fr: 'Invité', en: 'Guest' },
+
+  'access.full': { fr: 'Accès complet', en: 'Full access' },
+  'access.read table': { fr: 'Lecture de la table', en: 'Read table' },
+  'access.none': { fr: 'Aucun accès', en: 'No access' },
+
+  'rule.widget-full-untrusted.name': { fr: 'Widget hors liste avec accès complet', en: 'Untrusted widget with full access' },
+  'rule.widget-full-untrusted.desc': { fr: 'Un widget dont l’hôte n’est pas dans la liste de confiance peut lire et modifier tout le document.', en: 'A widget whose host is not trusted can read and change the whole document.' },
+  'rule.widget-full-untrusted.alert': { fr: '« {widget} » (page {page}) a l’accès complet et vient d’un hôte hors liste : {url}', en: '"{widget}" (page {page}) has full access and comes from an untrusted host: {url}' },
+
+  'rule.widget-untrusted.name': { fr: 'Widget hors liste de confiance', en: 'Untrusted widget' },
+  'rule.widget-untrusted.desc': { fr: 'Un widget personnalisé dont l’hôte n’est pas dans la liste de confiance.', en: 'A custom widget whose host is not in the trusted list.' },
+  'rule.widget-untrusted.alert': { fr: '« {widget} » (page {page}) vient d’un hôte hors liste : {url}', en: '"{widget}" (page {page}) comes from an untrusted host: {url}' },
+
+  'rule.widget-insecure-url.name': { fr: 'Widget en HTTP', en: 'Widget over HTTP' },
+  'rule.widget-insecure-url.desc': { fr: 'L’adresse du widget n’est pas chiffrée : n’importe qui sur le réseau peut remplacer son code.', en: 'The widget address is not encrypted: anyone on the network can replace its code.' },
+  'rule.widget-insecure-url.alert': { fr: '« {widget} » est chargé en HTTP : {url}', en: '"{widget}" is loaded over HTTP: {url}' },
+
+  'rule.widget-unpinned.name': { fr: 'Version de widget non figée', en: 'Unpinned widget version' },
+  'rule.widget-unpinned.desc': { fr: 'L’adresse sert toujours la dernière version : le code peut changer sans relecture.', en: 'The address always serves the latest version: the code can change without review.' },
+  'rule.widget-unpinned.alert': { fr: '« {widget} » suit la dernière version : {url}', en: '"{widget}" follows the latest version: {url}' },
+
+  'rule.public-link.name': { fr: 'Lien public ouvert', en: 'Public link enabled' },
+  'rule.public-link.desc': { fr: 'Le document est partagé avec tout le monde. Critique si le public peut modifier.', en: 'The document is shared with everyone. Critical if the public can edit.' },
+  'rule.public-link.alert': { fr: 'Le document est ouvert au public ({role}).', en: 'The document is open to the public ({role}).' },
+
+  'rule.external-guest.name': { fr: 'Invité externe', en: 'External guest' },
+  'rule.external-guest.desc': { fr: 'Une personne dont l’adresse n’est pas dans les domaines internes a accès au document.', en: 'A person whose address is outside the internal domains can access the document.' },
+  'rule.external-guest.alert': { fr: '{email} a accès au document ({role}).', en: '{email} can access the document ({role}).' },
+
+  'rule.single-owner.name': { fr: 'Un seul propriétaire', en: 'Single owner' },
+  'rule.single-owner.desc': { fr: 'Si cette personne part, plus personne ne peut gérer le document.', en: 'If this person leaves, nobody can manage the document.' },
+  'rule.single-owner.alert': { fr: '{email} est le seul propriétaire.', en: '{email} is the only owner.' },
+
+  'rule.published-form.name': { fr: 'Formulaire ou page publié', en: 'Published form or page' },
+  'rule.published-form.desc': { fr: 'Un lien public permet de remplir un formulaire ou de voir une page sans compte.', en: 'A public link lets anyone fill a form or see a page without an account.' },
+  'rule.published-form.alert': { fr: '{count} {count|partage publié|partages publiés} par lien.', en: '{count} {count|link share|link shares} published.' },
+
+  'rule.inactive.name': { fr: 'Document inactif', en: 'Inactive document' },
+  'rule.inactive.desc': { fr: 'Aucune modification depuis plus longtemps que le délai fixé.', en: 'No change for longer than the set delay.' },
+  'rule.inactive.alert': { fr: 'Aucune modification depuis {days} jours.', en: 'No change for {days} days.' },
+
+  'rule.partial-collect.name': { fr: 'Collecte partielle', en: 'Partial collection' },
+  'rule.partial-collect.desc': { fr: 'Une partie de la fiche n’a pas pu être lue (droits du compte ou de la personne qui regarde).', en: 'Part of the record could not be read (account or viewer rights).' },
+  'rule.partial-collect.alert': { fr: 'Non lu : {parts}.', en: 'Not read: {parts}.' },
+};
+
+// Le texte d'une alerte, avec ses paramètres traduits (rôle, accès).
+export function alertText(t, alert) {
+  const p = { ...alert.params };
+  if (p.role) p.role = t(`role.${p.role}`);
+  if (p.access) p.access = t(`access.${p.access}`);
+  if (!p.page) p.page = '?';
+  return t(`rule.${alert.rule}.alert`, p);
+}

@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planBlindRules, blindRulesStatus, ruleFormulas, validAccountEmail, RULE_MARK } from '../probe/acl.js';
+import { collect, dateLastAction, docIdFromBase } from '../probe/collect.js';
+
+const EMAIL = 'inventaire@dsi.gouv.fr';
+const defaults = { resources: [{ id: 1, tableId: '*', colIds: '*' }], rules: [{ id: 1, resource: 1, aclFormula: '', permissionsText: '+CRUDS', rulePos: 1 }] };
+
+test('adresse du compte : refuse ce qui casserait la formule', () => {
+  assert.ok(validAccountEmail(EMAIL));
+  for (const bad of ['', 'a', "a'b@x.fr", 'a@x', 'a b@x.fr', 'a"@x.fr']) assert.ok(!validAccountEmail(bad), bad);
+  assert.throws(() => planBlindRules([], [], "x' or 1=1 --@a.fr"));
+});
+
+test('planBlindRules : deux règles, avant la règle par défaut, la ressource spéciale est créée', () => {
+  const { actions, status } = planBlindRules(defaults.resources, defaults.rules, EMAIL);
+  assert.equal(status.complete, false);
+  const rules = actions.filter(a => a[1] === '_grist_ACLRules');
+  assert.equal(rules.length, 2);
+  assert.deepEqual(rules.map(r => r[3].permissionsText), ['-R', '+R']);
+  assert.ok(rules[0][3].rulePos < defaults.rules[0].rulePos, 'passe avant la règle par défaut');
+  assert.equal(rules[0][3].aclFormula, ruleFormulas(EMAIL).hideRows);
+  assert.match(rules[0][3].aclFormula, /rec\.id > 0/);
+  const res = actions.filter(a => a[1] === '_grist_ACLResources');
+  assert.equal(res.length, 1);
+  assert.deepEqual([res[0][3].tableId, res[0][3].colIds], ['*SPECIAL', 'AccessRules']);
+  assert.ok(res[0][2] < 0 && rules[1][3].resource === res[0][2], 'la règle reprend l’identifiant temporaire');
+  assert.ok(rules.every(r => r[3].memo === RULE_MARK));
+});
+
+test('planBlindRules : idempotent, ne propose rien quand tout est en place', () => {
+  const first = planBlindRules(defaults.resources, defaults.rules, EMAIL).actions;
+  // On rejoue les actions dans un document simulé.
+  const resources = [...defaults.resources, { id: 2, tableId: '*SPECIAL', colIds: 'AccessRules' }];
+  const rules = [...defaults.rules];
+  first.filter(a => a[1] === '_grist_ACLRules').forEach((a, i) => rules.push({ id: 10 + i, ...a[3], resource: a[3].resource < 0 ? 2 : a[3].resource }));
+  assert.equal(blindRulesStatus(resources, rules, EMAIL).complete, true);
+  assert.deepEqual(planBlindRules(resources, rules, EMAIL).actions, []);
+});
+
+test('planBlindRules : ne complète que la règle manquante', () => {
+  const resources = [...defaults.resources, { id: 2, tableId: '*SPECIAL', colIds: 'AccessRules' }];
+  const rules = [...defaults.rules, { id: 5, resource: 2, aclFormula: ruleFormulas(EMAIL).seeRules, permissionsText: '+R', rulePos: 1, memo: RULE_MARK }];
+  const { actions, status } = planBlindRules(resources, rules, EMAIL);
+  assert.deepEqual([status.hideRows, status.seeRules], [false, true]);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0][3].permissionsText, '-R');
+});
+
+test('docIdFromBase', () => assert.equal(docIdFromBase('https://g.example/api/docs/abc123'), 'abc123'));
+
+test('dateLastAction : garde la date tant que le numéro ne change pas', () => {
+  const a = dateLastAction(null, { n: 5, h: 'x' }, 'T1');
+  assert.deepEqual([a.n, a.at, a.first], [5, 'T1', true]);
+  assert.equal(dateLastAction(a, { n: 5, h: 'x' }, 'T2'), a);
+  const b = dateLastAction(a, { n: 6, h: 'y' }, 'T3');
+  assert.deepEqual([b.n, b.at, b.first], [6, 'T3', false]);
+});
+
+function fakeGrist(tables, { owner = true } = {}) {
+  return { docApi: {
+    fetchTable: async name => { if (!tables[name]) throw new Error('refusé'); return tables[name]; },
+    getAccessToken: async () => ({ token: 'tok', baseUrl: 'https://g.example/api/docs/doc1' }),
+    getDocName: async () => 'Mon document',
+  } };
+}
+const fakeFetch = ({ owner }) => async url => {
+  const route = new URL(url).pathname.split('/doc1')[1];
+  if (route === '/usersForViewAs') return owner ? { ok: true, json: async () => ({ users: [{ email: 'a@x.gouv.fr', access: 'owners' }], exampleUsers: [] }) } : { ok: false, status: 403 };
+  if (route === '/states') return { ok: true, json: async () => ({ states: [{ n: 9, h: 'h9' }] }) };
+  if (route === '/webhooks') return { ok: true, json: async () => ({ webhooks: [] }) };
+  return { ok: false, status: 404 };
+};
+const meta = {
+  _grist_Views_section: { id: [1], parentKey: ['custom'], parentId: [1], tableRef: [1], title: ['W'], options: [JSON.stringify({ customView: JSON.stringify({ url: 'https://gristlabs.github.io/x', access: 'full' }) })] },
+  _grist_Views: { id: [1], name: ['P'] }, _grist_Tables: { id: [1], tableId: ['T'] },
+  _grist_Tables_column: { id: [1, 2], parentId: [1, 1], colId: ['A', 'gristHelper_X'] },
+  _grist_ACLResources: { id: [], tableId: [], colIds: [] }, _grist_ACLRules: { id: [], resource: [], aclFormula: [], permissionsText: [], rulePos: [], memo: [] },
+  _grist_Shares: { id: [], label: [], options: [] },
+};
+
+test('collect (propriétaire) : fiche complète et aucune table de données lue', async () => {
+  const read = [];
+  const grist = fakeGrist(meta); const orig = grist.docApi.fetchTable;
+  grist.docApi.fetchTable = async n => { read.push(n); return orig(n); };
+  const { fiche, owner, docId } = await collect({ grist, fetchFn: fakeFetch({ owner: true }) });
+  assert.equal(owner, true); assert.equal(docId, 'doc1');
+  assert.ok(read.every(n => n.startsWith('_grist_')), `tables lues : ${read}`);
+  assert.deepEqual(fiche.tables, [{ id: 'T', columns: 1 }]);
+  assert.equal(fiche.widgets[0].host, 'gristlabs.github.io');
+  assert.deepEqual(fiche.lastAction, { n: 9, h: 'h9' });
+  assert.equal(fiche.collectedBy, 'probe'); assert.equal(fiche.missing.length, 0);
+});
+
+test('collect (non propriétaire) : accès et règles manquants, le reste est là', async () => {
+  const noAcl = { ...meta }; delete noAcl._grist_ACLRules; delete noAcl._grist_ACLResources;
+  const { fiche, owner } = await collect({ grist: fakeGrist(noAcl), fetchFn: fakeFetch({ owner: false }) });
+  assert.equal(owner, false);
+  assert.deepEqual(fiche.missing.sort(), ['access', 'acl']);
+  assert.equal(fiche.widgets.length, 1);
+});

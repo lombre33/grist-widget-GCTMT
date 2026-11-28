@@ -1,0 +1,164 @@
+// La « fiche » d'un document : tout ce que Ground Control sait d'un document Grist, sauf sa donnée.
+// Le même module sert à la console (Node, données lues par l'API REST avec le compte de service) et à la probe (navigateur, données lues par grist-plugin-api).
+// Aucune dépendance, aucun accès réseau ici : on reçoit des lignes déjà lues et on les met en forme.
+
+export const FICHE_VERSION = 1;
+
+// Adresses spéciales de Grist : partager avec elles ouvre le document au public (app/common/UserAPI.ts).
+export const PUBLIC_EMAILS = Object.freeze(['everyone@getgrist.com', 'anon@getgrist.com']);
+
+const ROLE_ORDER = ['guests', 'viewers', 'editors', 'owners'];
+
+export function roleRank(role) { return ROLE_ORDER.indexOf(role); }
+
+export function weakestRole(a, b) {
+  if (!a || !b) return null;
+  return roleRank(a) <= roleRank(b) ? a : b;
+}
+
+export function parseJson(value) {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  try { return JSON.parse(value); } catch { return {}; }
+}
+
+// fetchTable de grist-plugin-api rend des colonnes ({ id: [...], col: [...] }) ; l'API REST rend des lignes ({ records: [{ id, fields }] }). On ramène tout à des lignes plates.
+export function columnsToRecords(columns) {
+  if (!columns || !Array.isArray(columns.id)) return [];
+  const keys = Object.keys(columns);
+  return columns.id.map((_, i) => Object.fromEntries(keys.map(k => [k, columns[k][i]])));
+}
+
+export function restRecords(body) {
+  if (!body || !Array.isArray(body.records)) return [];
+  return body.records.map(r => ({ id: r.id, ...r.fields }));
+}
+
+function hostOf(url) {
+  try { return new URL(url).host.toLowerCase(); } catch { return null; }
+}
+
+function protocolOf(url) {
+  try { return new URL(url).protocol; } catch { return null; }
+}
+
+// Les widgets personnalisés : les sections de type « custom », dont la configuration est dans options.customView (une chaîne JSON dans une chaîne JSON).
+export function widgetsFromSections(sections = [], views = [], tables = []) {
+  const viewName = new Map(views.map(v => [v.id, v.name]));
+  const tableId = new Map(tables.map(t => [t.id, t.tableId]));
+  const widgets = [];
+  for (const s of sections) {
+    if (s.parentKey !== 'custom') continue;
+    const options = parseJson(s.options);
+    const custom = parseJson(options.customView);
+    const def = custom.widgetDef || {};
+    const url = custom.url || def.url || null;
+    widgets.push({
+      sectionId: s.id,
+      title: s.title || def.name || '',
+      page: viewName.get(s.parentId) || '',
+      table: tableId.get(s.tableRef) || '',
+      url,
+      host: url ? hostOf(url) : null,
+      protocol: url ? protocolOf(url) : null,
+      widgetId: custom.widgetId || null,
+      widgetName: def.name || null,
+      access: custom.access || 'none',
+      mode: custom.mode || (url ? 'url' : 'plugin'),
+    });
+  }
+  return widgets;
+}
+
+// La liste d'accès lue par GET /api/docs/{id}/access (console) : un rôle direct (access) ou hérité (parentAccess), plafonné par maxInheritedRole.
+export function accessFromDocAccess(body) {
+  const users = [];
+  let publicRole = null;
+  const maxInherited = body?.maxInheritedRole ?? 'owners';
+  for (const u of body?.users || []) {
+    const inherited = u.parentAccess ? weakestRole(u.parentAccess, maxInherited) : null;
+    const role = u.access && inherited ? (roleRank(u.access) >= roleRank(inherited) ? u.access : inherited) : (u.access || inherited);
+    if (!role) continue;
+    const email = (u.email || '').toLowerCase();
+    if (PUBLIC_EMAILS.includes(email)) { publicRole = maxRole(publicRole, role); continue; }
+    users.push({ email, name: u.name || '', role, source: u.access ? 'direct' : 'inherited', member: u.isMember !== false });
+  }
+  return { users, publicRole, complete: true };
+}
+
+// La liste d'accès lue par GET /api/docs/{id}/usersForViewAs (probe, owner seulement) : déjà aplatie ; le niveau du public est celui de l'utilisateur exemple « unknown ».
+export function accessFromViewAs(body) {
+  const users = [];
+  let publicRole = null;
+  for (const u of body?.users || []) {
+    const email = (u.email || '').toLowerCase();
+    if (!u.access) continue;
+    if (PUBLIC_EMAILS.includes(email)) { publicRole = maxRole(publicRole, u.access); continue; }
+    users.push({ email, name: u.name || '', role: u.access, source: 'unknown', member: null });
+  }
+  const unknown = (body?.exampleUsers || []).find(u => (u.email || '').startsWith('unknown@'));
+  if (unknown && unknown.access) publicRole = maxRole(publicRole, unknown.access);
+  return { users, publicRole, complete: true };
+}
+
+function maxRole(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return roleRank(a) >= roleRank(b) ? a : b;
+}
+
+// Règles avancées : une ligne par règle, avec sa ressource lisible. Les règles d'attributs utilisateur (userAttributes) sont comptées à part.
+export function aclFromTables(resources = [], rules = []) {
+  const resource = new Map(resources.map(r => [r.id, r]));
+  const out = [];
+  let userAttributes = 0;
+  for (const r of rules) {
+    if (r.userAttributes) { userAttributes++; continue; }
+    const res = resource.get(r.resource) || {};
+    out.push({
+      table: res.tableId || '',
+      columns: res.colIds || '',
+      formula: r.aclFormula || '',
+      permissions: r.permissionsText || '',
+      memo: r.memo || '',
+      position: r.rulePos ?? null,
+    });
+  }
+  return { rules: out, userAttributes };
+}
+
+// Formulaires et pages publiés par lien (_grist_Shares). Le linkId est une clé d'accès public : on ne le garde pas.
+export function sharesFromTable(shares = []) {
+  return shares.map(s => {
+    const options = parseJson(s.options);
+    return { label: s.label || '', published: options.publish !== false };
+  });
+}
+
+// Assemble la fiche. Chaque partie peut manquer (null) : la lecture a échoué ou n'était pas permise ; `missing` dit lesquelles.
+export function buildFiche(input) {
+  const missing = [];
+  const part = (name, value) => { if (value == null) missing.push(name); return value ?? null; };
+  const tables = part('tables', input.tables);
+  return {
+    version: FICHE_VERSION,
+    docId: input.docId,
+    name: input.name || null,
+    workspace: input.workspace || null,
+    org: input.org || null,
+    url: input.url || null,
+    updatedAt: input.updatedAt || null,
+    lastAction: input.lastAction || null,
+    collectedAt: input.collectedAt || new Date().toISOString(),
+    collectedBy: input.collectedBy || 'console',
+    tables: tables ? tables.filter(t => !t.tableId?.startsWith('GristHidden_')).map(t => ({ id: t.tableId, columns: t.columns ?? null })) : null,
+    pages: part('pages', input.pages),
+    widgets: part('widgets', input.widgets),
+    access: part('access', input.access),
+    acl: part('acl', input.acl),
+    shares: part('shares', input.shares),
+    webhooks: input.webhooks ?? null,
+    missing,
+    errors: input.errors || [],
+  };
+}

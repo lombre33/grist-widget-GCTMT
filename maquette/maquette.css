@@ -1,0 +1,38 @@
+/* Maquette : le cadre autour des écrans. Les écrans eux-mêmes réutilisent console.css, probe.css et shared/gc.css. */
+.mq-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.mq-screens { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.mq-group { display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid var(--border); }
+.mq-group:first-child { padding-left: 0; border-left: 0; }
+.mq-group > .muted { font-size: 12.5px; }
+body { height: auto; min-height: 100%; }
+.mq-stage { padding: 20px; }
+.mq-window { max-width: 1360px; height: 760px; margin: 0 auto; border: 1px solid var(--border-strong); border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--shadow-float); background: var(--bg); }
+.mq-window .shell { height: 100%; }
+.mq-window .drawer { position: absolute; z-index: 1; }
+.mq-window { position: relative; }
+.mq-caption { max-width: 1360px; margin: 0 auto 12px; color: var(--text-muted); }
+.mq-caption strong { color: var(--text); }
+.mq-grist { max-width: 1020px; margin: 0 auto; border: 1px solid var(--border-strong); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-float); }
+.mq-grist-top { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface-sunken); color: var(--text-muted); }
+.mq-grist-body { display: grid; grid-template-columns: 1fr 700px; min-height: 420px; }
+.mq-sheet { padding: 12px; border-right: 1px solid var(--border); }
+.mq-sheet table { width: 100%; border-collapse: collapse; }
+.mq-sheet th, .mq-sheet td { padding: 6px 8px; border: 1px solid var(--border); text-align: left; }
+.mq-sheet th { background: var(--surface-sunken); color: var(--text-muted); font-weight: 600; }
+.mq-panel { height: 400px; border-left: 0; display: flex; flex-direction: column; }
+.mq-panel .probe { height: 400px; }
+.mq-banner { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--danger-ink); background: var(--danger-soft); color: var(--danger-ink); font-weight: 600; }
+.mq-banner .grow { flex: 1; }
+.rule-builder { display: grid; gap: 12px; padding: 14px; }
+.rule-builder .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rule-builder .when { padding: 8px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-sunken); font-family: var(--gc-mono); font-size: 12.5px; }
+.rule-builder label { font-weight: 600; }
+.rule-builder .tool { display: grid; gap: 4px; }
+.impact { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--border); }
+.impact .big { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bars { display: grid; gap: 8px; padding: 14px; }
+.bar { display: grid; grid-template-columns: 220px 1fr 70px; gap: 10px; align-items: center; }
+.bar .track { height: 10px; border-radius: var(--radius-pill); background: var(--surface-sunken); overflow: hidden; }
+.bar .fill { height: 100%; background: var(--accent-solid); }
+.bar .fill.w-100 { width: 100%; } .bar .fill.w-82 { width: 82%; } .bar .fill.w-64 { width: 64%; } .bar .fill.w-41 { width: 41%; } .bar .fill.w-27 { width: 27%; }
+@media (max-width: 1100px) { .mq-grist-body { grid-template-columns: 1fr; } .mq-sheet { display: none; } }

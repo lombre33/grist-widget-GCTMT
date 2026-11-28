@@ -1,0 +1,256 @@
+// Major Tom : la probe de Ground Control. Un widget Grist en accès complet, posé par un propriétaire du document.
+// Il lit la structure du document (jamais les tables de données), aide à installer le compte d'inventaire de la DSI, envoie la fiche à la console et montre à la personne les alertes de sécurité de son document.
+import { h } from '../kit/js/dom.js';
+import { I18n } from '../kit/js/i18n.js';
+import { Theme } from '../kit/js/theme.js';
+import { icon } from '../shared/icons.js';
+import { RULE_STRINGS, alertText } from '../shared/rules-i18n.js';
+import { evaluate, mergePolicy, countBySeverity, SEVERITIES } from '../shared/rules.js';
+import { STRINGS } from './strings.js';
+import { collect, dateLastAction } from './collect.js';
+import { blindRulesStatus, planBlindRules, validAccountEmail } from './acl.js';
+
+Theme.init({ storageKey: 'gc_theme' });
+I18n.add(STRINGS);
+I18n.add(RULE_STRINGS);
+I18n.init({ storageKey: 'gc_lang' });
+const t = (k, v) => I18n.t(k, v);
+
+const SEV_ICON = { critical: 'alert', warn: 'alert', info: 'info' };
+const CFG_KEY = 'gc_probe_cfg';
+const POLL_MS = 3 * 60 * 1000;
+
+const S = {
+  cfg: null, tab: null, busy: true, error: null, policy: null, alerts: [], alertsFrom: 'local',
+  fiche: null, owner: false, raw: null, send: null, copied: false, silentNext: false,
+};
+
+// ---------- Configuration : l'adresse de la console et la clé de la probe ----------
+function readCfg() {
+  const q = new URLSearchParams(location.search);
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem(CFG_KEY) || '{}'); } catch { /* stockage indisponible */ }
+  const url = (q.get('console') || stored.url || '').trim().replace(/\/+$/, '');
+  const key = (q.get('key') || stored.key || '').trim();
+  const account = (q.get('account') || '').trim();
+  const secure = /^https:\/\//.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url);
+  return { url: secure ? url : '', key, account };
+}
+function saveCfg(url, key) {
+  try { localStorage.setItem(CFG_KEY, JSON.stringify({ url, key })); } catch { /* stockage indisponible */ }
+}
+
+async function consoleCall(path, options = {}) {
+  const res = await fetch(`${S.cfg.url}${path}`, { ...options, headers: { 'Content-Type': 'application/json', 'X-Probe-Secret': S.cfg.key } });
+  if (!res.ok) throw new Error(res.status === 401 ? 'clé refusée' : `HTTP ${res.status}`);
+  return res.json();
+}
+
+// ---------- Collecte et envoi ----------
+const accountEmail = () => (S.cfg?.account || S.policy?.dsiAccountEmail || '').trim().toLowerCase();
+
+function lastActionKey(docId) { return `gc_last_${docId}`; }
+function loadLast(docId) { try { return JSON.parse(localStorage.getItem(lastActionKey(docId)) || 'null'); } catch { return null; } }
+function saveLast(docId, v) { try { localStorage.setItem(lastActionKey(docId), JSON.stringify(v)); } catch { /* stockage indisponible */ } }
+
+async function run() {
+  S.busy = true; S.error = null; render();
+  try {
+    if (!window.grist?.docApi) throw new Error(t('p.error.api'));
+    const { fiche, owner, docId, raw } = await collect({ grist: window.grist });
+    S.fiche = fiche; S.owner = owner; S.raw = raw;
+
+    // La date de dernière action : le numéro vu la dernière fois, et l'heure de son apparition.
+    if (docId) {
+      const previous = loadLast(docId);
+      let last = dateLastAction(previous, fiche.lastAction, new Date().toISOString());
+      if (S.silentNext && previous && fiche.lastAction) last = { ...previous, n: fiche.lastAction.n, h: fiche.lastAction.h };
+      S.silentNext = false;
+      if (last) { saveLast(docId, last); fiche.lastActionAt = last.at; fiche.lastActionFirst = Boolean(last.first); }
+    }
+
+    S.alerts = []; S.alertsFrom = 'local';
+    if (S.cfg.url && S.cfg.key) {
+      try {
+        const info = await consoleCall(`/api/probe/policy?docId=${encodeURIComponent(fiche.docId || '')}`);
+        S.policy = mergePolicy(info.policy);
+      } catch { S.policy = null; }
+    }
+    const policy = mergePolicy(S.policy || {});
+    S.alerts = evaluate(fiche, policy);
+    if (S.cfg.url && S.cfg.key && S.policy) await send();
+  } catch (e) {
+    S.error = e.message || String(e);
+  }
+  S.busy = false;
+  if (!S.tab) S.tab = statusOf() === 'active' || (!S.owner && S.fiche) ? 'alerts' : 'setup';
+  render();
+}
+
+async function send() {
+  try {
+    const answer = await consoleCall('/api/probe', { method: 'POST', body: JSON.stringify(S.fiche) });
+    S.send = { at: new Date().toISOString(), ok: true };
+    if (Array.isArray(answer.alerts)) { S.alerts = answer.alerts; S.alertsFrom = 'console'; }
+  } catch (e) {
+    S.send = { at: new Date().toISOString(), ok: false, reason: e.message };
+  }
+}
+
+async function sendNow() { S.busy = true; render(); await send(); S.busy = false; render(); }
+
+// ---------- Installation : les deux règles du compte d'inventaire ----------
+async function installRules() {
+  const email = accountEmail();
+  S.busy = true; S.error = null; render();
+  try {
+    const { actions } = planBlindRules(S.raw?.resources || [], S.raw?.rules || [], email);
+    if (actions.length) await window.grist.docApi.applyUserActions(actions);
+    S.silentNext = true; // nos propres actions ne comptent pas comme une activité du document
+  } catch (e) {
+    S.error = t('p.error.install', { reason: e.message || String(e) });
+    S.busy = false; render(); return;
+  }
+  await run();
+}
+
+function installState() {
+  const email = accountEmail();
+  const rules = S.raw?.resources && S.raw?.rules ? blindRulesStatus(S.raw.resources, S.raw.rules, email) : null;
+  const invited = S.fiche?.access?.users?.find(u => u.email === email) || null;
+  return { email, rules, invited };
+}
+
+function statusOf() {
+  if (!S.cfg?.url || !S.cfg?.key) return 'noConsole';
+  if (!S.owner) return 'partial';
+  const { rules, invited } = installState();
+  return rules?.complete && invited?.role === 'viewers' && S.send?.ok ? 'active' : 'todo';
+}
+
+// ---------- Interface ----------
+const fmtDate = iso => (iso ? new Date(iso).toLocaleString(I18n.language, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+
+function chip(kind, iconName, text) { return h('span', { class: `chip chip-${kind}` }, icon(iconName, { size: 12 }), text); }
+
+function note(kind, text) { return h('p', { class: `p-note${kind ? ` is-${kind}` : ''}`, role: kind === 'error' ? 'alert' : null }, icon(kind === 'info' ? 'info' : 'alert', { size: 16 }), h('span', {}, text)); }
+
+function renderHead() {
+  const st = statusOf();
+  const map = { active: ['ok', 'check', 'p.status.active'], todo: ['warn', 'alert', 'p.status.todo'], partial: ['warn', 'alert', 'p.status.partial'], noConsole: ['warn', 'alert', 'p.status.noConsole'] };
+  const [kind, ic, key] = map[st];
+  return h('header', { class: 'p-head' },
+    h('h1', {}, S.fiche?.name || t('p.title')),
+    S.fiche ? chip(kind, ic, t(key)) : null,
+    h('button', { class: 'btn btn-icon btn-sm btn-quiet', title: t('p.theme'), 'aria-label': t('p.theme'), on: { click: () => { Theme.set(Theme.isDark() ? 'light' : 'dark'); } } }, icon('moon', { size: 16 })),
+  );
+}
+
+function renderTabs() {
+  const tabs = ['alerts', 'setup', 'about'];
+  const crit = S.alerts.filter(a => a.severity === 'critical').length;
+  return h('div', { class: 'p-tabs', role: 'tablist' }, tabs.map(k => h('button', { class: 'p-tab', role: 'tab', 'aria-selected': S.tab === k, on: { click: () => { S.tab = k; render(); } } },
+    t(`p.tab.${k}`), k === 'alerts' && S.alerts.length ? ` (${S.alerts.length})` : '', k === 'alerts' && crit ? h('span', { class: 'sr-only' }, ` — ${crit} ${t('sev.critical')}`) : null)));
+}
+
+function renderAlerts() {
+  const out = [];
+  if (!S.owner && S.fiche) out.push(note('info', t('p.notOwner')));
+  if (S.alertsFrom === 'local' && S.fiche) out.push(note('info', t('p.alerts.local')));
+  if (!S.alerts.length) {
+    out.push(h('div', { class: 'card empty' }, icon('check', { size: 28 }), t('p.alerts.none')));
+    return out;
+  }
+  out.push(h('p', { class: 'p-lead' }, t('p.alerts.count', { n: S.alerts.length }), ' ', t('p.alerts.hint')));
+  out.push(h('div', { class: 'card' }, S.alerts.map(a => h('div', { class: 'alert-row' },
+    h('span', { class: 'alert-sev' }, chip(a.severity, SEV_ICON[a.severity], t(`sev.${a.severity}`))),
+    h('span', { class: 'alert-title' }, t(`rule.${a.rule}.name`)), h('span', {}),
+    h('span', { class: 'alert-text' }, alertText(t, a))))));
+  return out;
+}
+
+function step(n, titleKey, { done, locked }, ...body) {
+  return h('section', { class: `p-step${done ? ' is-done' : ''}${locked ? ' is-locked' : ''}` },
+    h('span', { class: 'p-num' }, done ? icon('check', { size: 14 }) : String(n)),
+    h('h2', {}, t(titleKey)), ...body);
+}
+
+async function copyEmail(email) {
+  try { await navigator.clipboard.writeText(email); S.copied = true; } catch { S.copied = false; }
+  render(); setTimeout(() => { S.copied = false; render(); }, 2000);
+}
+
+function renderSetup() {
+  const out = [];
+  if (!S.cfg.url || !S.cfg.key) return [renderConfigForm()];
+  if (!S.owner) out.push(note('warn', t('p.notOwner')));
+  const { email, rules, invited } = installState();
+  if (!validAccountEmail(email)) out.push(note('warn', t('p.noAccount')));
+  out.push(h('p', { class: 'p-lead' }, t('p.setup.intro')));
+  const can = S.owner && validAccountEmail(email);
+  const rulesDone = Boolean(rules?.complete);
+  const invitedOk = invited?.role === 'viewers';
+
+  out.push(step(1, 'p.step1', { done: rulesDone, locked: !can },
+    h('p', {}, rulesDone ? t('p.step1.done') : t('p.step1.help', { email: email || '…' })),
+    rules && !rulesDone && (rules.hideRows || rules.seeRules) ? h('p', {}, t('p.step1.partial')) : null,
+    !rulesDone ? h('div', { class: 'p-actions' }, h('button', { class: 'btn btn-primary', disabled: !can || S.busy, on: { click: installRules } }, icon('wand'), t('p.step1.do'))) : null));
+
+  out.push(step(2, 'p.step2', { done: invitedOk, locked: !rulesDone },
+    h('p', {}, !rulesDone ? t('p.step2.locked') : invitedOk ? t('p.step2.done') : t('p.step2.help')),
+    invited && !invitedOk ? h('p', {}, chip('warn', 'alert', t('p.step2.wrongRole', { role: t(`role.${invited.role}`) }))) : null,
+    rulesDone ? h('div', { class: 'p-actions' },
+      h('span', { class: 'p-mail' }, email, h('button', { class: 'btn btn-icon btn-sm btn-quiet', title: t('p.copy'), 'aria-label': t('p.copy'), on: { click: () => copyEmail(email) } }, icon(S.copied ? 'check' : 'copy', { size: 14 }))),
+      S.copied ? h('span', { class: 'muted', role: 'status' }, t('p.copied')) : null,
+      !invitedOk ? h('button', { class: 'btn', disabled: S.busy, on: { click: run } }, icon('refresh'), t('p.step2.check')) : null) : null));
+
+  out.push(step(3, 'p.step3', { done: Boolean(S.send?.ok), locked: false },
+    h('p', {}, S.send?.ok ? t('p.step3.done', { date: fmtDate(S.send.at) }) : t('p.step3.help')),
+    S.send && !S.send.ok ? h('p', {}, chip('critical', 'alert', t('p.step3.failed', { reason: S.send.reason }))) : null,
+    h('div', { class: 'p-actions' }, h('button', { class: 'btn', disabled: S.busy || !S.fiche, on: { click: sendNow } }, icon('probe'), t('p.step3.do')))));
+  return out;
+}
+
+function renderConfigForm() {
+  const url = h('input', { id: 'cfg-url', type: 'url', placeholder: 'https://', value: S.cfg.url, spellcheck: 'false', autocomplete: 'off' });
+  const key = h('input', { id: 'cfg-key', type: 'password', value: S.cfg.key, spellcheck: 'false', autocomplete: 'off' });
+  return h('form', { class: 'p-form', on: { submit: e => { e.preventDefault(); saveCfg(url.value.trim().replace(/\/+$/, ''), key.value.trim()); S.cfg = readCfg(); run(); } } },
+    h('div', {}, h('strong', {}, t('p.cfg.title')), h('p', { class: 'p-lead' }, t('p.cfg.help'))),
+    h('div', {}, h('label', { for: 'cfg-url' }, t('p.cfg.url')), url),
+    h('div', {}, h('label', { for: 'cfg-key' }, t('p.cfg.key')), key),
+    h('div', {}, h('button', { class: 'btn btn-primary', type: 'submit' }, icon('check'), t('p.cfg.save'))));
+}
+
+function renderAbout() {
+  const rows = [['list', 'p.about.tables'], ['docs', 'p.about.pages'], ['widget', 'p.about.widgets'], ['users', 'p.about.people'], ['rules', 'p.about.rules'], ['link', 'p.about.shares']];
+  return [
+    h('p', { class: 'p-lead' }, t('p.about.intro')),
+    h('ul', { class: 'p-list' }, rows.map(([ic, key]) => h('li', {}, icon(ic, { size: 16 }), t(key)))),
+    note('info', t('p.about.never')),
+  ];
+}
+
+function renderFoot() {
+  const f = S.fiche;
+  const when = f?.lastActionAt ? t(f.lastActionFirst ? 'p.lastAction.first' : 'p.lastAction', { date: fmtDate(f.lastActionAt) }) : '';
+  return h('footer', { class: 'p-foot' }, h('span', { class: 'grow' }, S.busy ? t('p.working') : when),
+    h('button', { class: 'btn btn-sm', disabled: S.busy, on: { click: run } }, icon('refresh', { size: 14 }), t('p.refresh')));
+}
+
+function render() {
+  const root = document.getElementById('root');
+  const body = S.tab === 'setup' ? renderSetup() : S.tab === 'about' ? renderAbout() : renderAlerts();
+  root.replaceChildren(
+    renderHead(), renderTabs(),
+    h('main', { class: 'p-body' }, S.error ? note('error', S.error) : null, ...(S.fiche || !S.busy ? body : [])),
+    renderFoot());
+}
+
+// ---------- Démarrage ----------
+S.cfg = readCfg();
+if (window.grist?.ready) window.grist.ready({ requiredAccess: 'full' });
+render();
+run();
+setInterval(() => { if (!S.busy) run(); }, POLL_MS);
+// L'invitation se fait dans un autre onglet : on revérifie vite tant que l'étape 2 n'est pas faite.
+setInterval(() => { if (!S.busy && S.tab === 'setup' && S.owner && installState().rules?.complete && installState().invited?.role !== 'viewers') run(); }, 15000);
