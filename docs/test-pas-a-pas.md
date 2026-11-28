@@ -21,12 +21,13 @@ Vous devez être **propriétaire** de B.
 
 1. Ajoutez une page (ou une zone) avec un **widget personnalisé**, collez l'adresse de la probe de l'étape 1.8, accès **complet**. Le widget existant reste en place.
 2. La probe s'ouvre sur l'onglet « Installation » (ou « Alertes »). En haut : « À installer ».
-3. Ouvrez l'onglet **Alertes** : vous devez voir les alertes de B, dont le widget existant s'il vient d'un hôte hors de la liste de confiance, ou s'il est en accès complet.
+3. Dans l'onglet **Installation**, saisissez le **nom du document** (Grist ne le donne pas aux widgets ; sans cela la console affiche « Document sans nom »).
+4. Ouvrez l'onglet **Alertes** : vous devez voir les alertes de B, dont le widget existant s'il vient d'un hôte hors de la liste de confiance, ou s'il est en accès complet.
 
 ## 3. Vérifier le dépôt (2 minutes)
 
 1. Dans A, ouvrez la table `Fiches` : une ligne `Source = probe` avec le `DocId` de B et un JSON dans `Fiche` doit être apparue.
-2. Ouvrez la console (page 1) : B est dans « Documents », avec son widget existant (adresse, hôte, accès). Ses personnes n'apparaissent qu'après la collecte par l'API (étape 5). « Probes » indique « Documents avec une probe (1) ».
+2. Ouvrez la console (page 1) : B est dans « Documents ». Cliquez sur sa ligne : la fiche s'ouvre avec un résumé et des onglets (Accès, Widgets, Règles et partages, Structure). Son widget existant est dans l'onglet Widgets (adresse, hôte, accès) ; la probe y apparaît comme « Présente », sans son adresse. Ses personnes n'apparaissent qu'après la collecte par l'API (étape 5). « Probes » indique « Documents avec une probe (1) ».
 3. Cherchez dans la colonne `Fiche` : il ne doit y avoir **que** des noms de tables, de pages, de widgets, des adresses e-mail et des règles, aucune donnée de B.
 
 Si la probe affiche **« Envoi impossible : HTTP … »** dans l'onglet Installation, notez le code : le formulaire n'accepte pas le dépôt par l'API, je corrige.

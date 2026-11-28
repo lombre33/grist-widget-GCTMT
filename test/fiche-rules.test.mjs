@@ -98,3 +98,14 @@ test('evaluate : inactif au-delà du seuil, collecte partielle', () => {
   const a = evaluate({ ...base, updatedAt: old, missing: ['acl'] }, DEFAULT_POLICY);
   assert.deepEqual(a.map(x => x.rule).sort(), ['inactive', 'partial-collect']);
 });
+
+test('la probe : son adresse (clé du formulaire, politique) n’entre pas dans la fiche', async () => {
+  const { probeUrl } = await import('../shared/fiche.js');
+  assert.equal(probeUrl('https://lombre33.github.io/grist-widget-GCTMT/probe/index.html?grist=https%3A%2F%2Fg&share=cle&policy=xxxx'), 'https://lombre33.github.io/grist-widget-GCTMT/probe/index.html');
+  assert.equal(probeUrl('https://x.example/probe/index.html'), null, 'sans paramètre de probe ce n’est pas la nôtre');
+  assert.equal(probeUrl('https://x.example/autre/index.html?share=1'), null);
+  const custom = JSON.stringify({ url: 'https://h.example/probe/index.html?console=https%3A%2F%2Fc&key=secret', access: 'full' });
+  const [w] = widgetsFromSections([{ id: 1, parentKey: 'custom', parentId: 1, tableRef: 1, title: 'probe', options: JSON.stringify({ customView: custom }) }], [{ id: 1, name: 'P' }], [{ id: 1, tableId: 'T' }]);
+  assert.equal(w.probe, true);
+  assert.ok(!JSON.stringify(w).includes('secret') && !w.url.includes('?'));
+});

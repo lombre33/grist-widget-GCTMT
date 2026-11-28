@@ -102,7 +102,7 @@ await con.getByRole('button', { name: /Règles de sécurité/ }).click();
 await con.locator('#r-dsi').fill(SERVICE_ACCOUNT);
 await con.getByRole('button', { name: 'Enregistrer' }).first().click();
 await con.getByRole('button', { name: /Probes/ }).click();
-const probeUrl = (await con.locator('.copy-row code').first().textContent()).trim();
+const probeUrl = (await con.locator('.copy-details code').first().textContent()).trim();
 assert.match(probeUrl, /probe\/index\.html\?grist=/);
 console.log('  adresse de la probe :', probeUrl.slice(0, 110) + '…');
 
@@ -123,10 +123,17 @@ await probe.getByText('Alertes (').click();
 await probe.getByText('Widget en HTTP').first().waitFor({ timeout: 20000 });
 step('probe : alertes affichées (widget en HTTP détecté dans le vrai document)');
 
+// Grist ne donne pas le nom du document à un widget : la personne le saisit dans la probe.
+await probe.getByText('Installation').click();
+await probe.locator('#p-name').fill('Document agent');
+await probe.getByRole('button', { name: 'Enregistrer' }).click();
+await probe.locator('#p-name').waitFor();
+step('probe : nom du document saisi');
+
 // 3. Le dépôt dans le Grist de la DSI.
 let deposit = null;
 for (let i = 0; i < 20 && !deposit; i++) {
-  const rows = (await api(`/docs/${dsi.docId}/tables/Fiches/records`)).records.filter(r => r.fields.Source === 'probe');
+  const rows = (await api(`/docs/${dsi.docId}/tables/Fiches/records`)).records.filter(r => r.fields.Source === 'probe' && JSON.parse(r.fields.Fiche).name === 'Document agent');
   deposit = rows[0]; if (!deposit) await new Promise(r => setTimeout(r, 1000));
 }
 if (!deposit) {
@@ -136,6 +143,10 @@ if (!deposit) {
 assert.ok(deposit, 'la probe a déposé sa fiche dans Fiches');
 const fiche = JSON.parse(deposit.fields.Fiche);
 assert.equal(fiche.docId, other.docId);
+const probeWidget = fiche.widgets.find(w => w.probe);
+assert.ok(probeWidget && !probeWidget.url.includes('?'), 'la probe est notée sans son adresse à paramètres (clé du formulaire, politique)');
+assert.ok(!deposit.fields.Fiche.includes('share='), 'la clé du formulaire n’est pas dans la fiche');
+assert.equal(fiche.name, 'Document agent', 'le nom du document est dans la fiche');
 assert.ok(fiche.widgets.some(w => w.host === 'scoring.exemple-startup.io' && w.access === 'full'), 'le widget existant est dans la fiche');
 assert.ok(!deposit.fields.Fiche.includes('confidentielle'), 'aucune donnée dans la fiche');
 step(`fiche déposée dans le Grist de la DSI : ${fiche.widgets.length} widgets, ${fiche.tables.length} table(s), pas de donnée`);
@@ -163,6 +174,16 @@ const cdocs = await con2.getByRole('button', { name: /Documents/ }).first().clic
 console.log('  documents vus par la console après collecte API :', cdocs);
 assert.ok(cdocs >= 1);
 step('console : collecte par l’API depuis le navigateur');
+// La fiche du document dans le vrai Grist : le nom saisi dans la probe, la probe présente, les onglets.
+await con2.locator('tr.row', { hasText: 'Document agent' }).first().click();
+await con2.locator('#drawer h2').getByText('Document agent').waitFor();
+await con2.locator('.tab', { hasText: 'Widgets' }).first().click();
+await con2.getByText('Probe Major Tom').waitFor();
+assert.ok(!(await con2.locator('#drawer').innerText()).includes('share='), 'l’adresse de la probe n’est pas affichée');
+await con2.locator('#drawer').screenshot({ path: '/tmp/shots/real-drawer-widgets.png' }).catch(() => {});
+await con2.locator('.tab', { hasText: 'Résumé' }).first().click();
+await con2.locator('#drawer').screenshot({ path: '/tmp/shots/real-drawer-summary.png' }).catch(() => {});
+step('console : fiche du document (nom, probe présente sans son adresse)');
 const err = await con2.locator('#notice').textContent().catch(() => '');
 if (err) console.log('  bandeau de la console :', err);
 

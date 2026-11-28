@@ -7,6 +7,10 @@ import { RULE_STRINGS, alertText } from '../../shared/rules-i18n.js';
 import { STRINGS } from './strings.js';
 import { RULE_IDS, SEVERITIES, hostMatches, countBySeverity } from '../../shared/rules.js';
 import { encodePolicy } from '../../shared/policy-url.js';
+import { probeUrl } from '../../shared/fiche.js';
+import { groupRules, PERMISSION_ORDER } from './acl-view.js';
+
+const INVENTORY_MEMO = 'Ground Control : compte d’inventaire';
 
 Theme.init({ storageKey: 'gc_theme' });
 I18n.add(STRINGS);
@@ -58,9 +62,13 @@ function sevChip(sev, text) {
 }
 
 const docAlerts = docId => (S.data.alerts || []).filter(a => a.docId === docId && !a.ignored);
-const docName = f => f.name || f.docId;
+// Grist ne donne pas le nom du document à un widget (la probe n'envoie que l'identifiant) : sans nom, on le dit au lieu d'afficher l'identifiant brut.
+const hasName = f => Boolean(f.name) && f.name !== f.docId;
+const docName = f => (hasName(f) ? f.name : t('docs.unnamed', { id: String(f.docId).slice(0, 6) }));
+const isProbe = w => Boolean(w.probe || (w.url && probeUrl(w.url)));
+const cleanUrl = w => (isProbe(w) ? (probeUrl(w.url) || w.url) : w.url);
 const publicRole = f => f.access?.publicRole || null;
-const fullWidgets = f => (f.widgets || []).filter(w => w.access === 'full');
+const fullWidgets = f => (f.widgets || []).filter(w => !isProbe(w) && w.access === 'full');
 const isInactive = f => f.updatedAt && daysSince(f.updatedAt) > S.data.policy.maxInactiveDays;
 
 // ---------- Barres ----------
@@ -111,7 +119,7 @@ function matchesFilter(f) {
 function matchesQuery(f) {
   const q = S.query.trim().toLowerCase();
   if (!q) return true;
-  const hay = [f.name, f.docId, f.workspace, f.org, ...(f.access?.users || []).flatMap(u => [u.email, u.name]), ...(f.widgets || []).flatMap(w => [w.title, w.url])].filter(Boolean).join(' ').toLowerCase();
+  const hay = [f.name, f.docId, f.workspace, f.org, ...(f.access?.users || []).flatMap(u => [u.email, u.name]), ...(f.widgets || []).flatMap(w => [w.title, cleanUrl(w)])].filter(Boolean).join(' ').toLowerCase();
   return hay.includes(q);
 }
 
@@ -150,7 +158,7 @@ function renderDocs(view) {
 function docTable(rows) {
   if (!rows.length) return h('div', { class: 'empty' }, icon('docs', { size: 28 }), t('docs.empty'));
   return h('table', { class: 'grid' },
-    h('thead', {}, h('tr', {}, ['name', 'people', 'public', 'widgets', 'alerts', 'activity', 'source'].map(c => h('th', { scope: 'col' }, t(`col.${c}`))))),
+    h('thead', {}, h('tr', {}, ['name', 'people', 'public', 'widgets', 'alerts', 'activity', 'source'].map(c => h('th', { scope: 'col', class: c === 'source' ? 'col-source' : null }, t(`col.${c}`))))),
     h('tbody', {}, rows.map(f => {
       const al = countBySeverity(docAlerts(f.docId));
       const users = f.access?.users || [];
@@ -159,14 +167,14 @@ function docTable(rows) {
       const full = fullWidgets(f).length;
       return h('tr', { class: 'row', tabindex: 0, on: { click: () => openDrawer(f.docId), keydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDrawer(f.docId); } } } },
         h('td', {}, h('div', { class: 'name' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
-        h('td', {}, f.access ? [h('div', {}, t('docs.people', { n: users.length })), h('div', { class: 'where' }, t('docs.owners', { n: owners }))] : h('span', { class: 'chip chip-muted' }, t('detail.unreadable'))),
+        h('td', { class: 'nowrap' }, f.access ? [h('div', {}, t('docs.people', { n: users.length })), h('div', { class: 'where' }, t('docs.owners', { n: owners }))] : h('span', { class: 'chip chip-muted' }, t('detail.unreadable'))),
         h('td', {}, pr ? h('span', { class: `chip ${pr === 'editors' || pr === 'owners' ? 'chip-critical' : 'chip-warn'}` }, icon('globe', { size: 12 }), t('public.open', { role: t(`role.${pr}`) })) : h('span', { class: 'muted' }, t('public.none'))),
-        h('td', {}, f.widgets ? [h('span', { class: 'num' }, String(f.widgets.length)), full ? h('span', { class: 'chip chip-warn' }, icon('lock', { size: 12 }), `${full} ${t('access.full').toLowerCase()}`) : null].flat() : h('span', { class: 'chip chip-muted' }, t('detail.unreadable'))),
+        h('td', {}, f.widgets ? [h('span', { class: 'num' }, String(f.widgets.filter(w => !isProbe(w)).length)), full ? h('span', { class: 'chip chip-warn' }, icon('lock', { size: 12 }), `${full} ${t('access.full').toLowerCase()}`) : null].flat() : h('span', { class: 'chip chip-muted' }, t('detail.unreadable'))),
         h('td', {}, al.critical + al.warn + al.info === 0
           ? h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('docs.noAlert'))
-          : h('div', { class: 'chips' }, SEVERITIES.filter(s => al[s]).map(s => sevChip(s, `${al[s]} ${t(`sev.${s}`).toLowerCase()}`)))),
-        h('td', {}, activityText(f.lastActionAt || f.updatedAt)),
-        h('td', {}, h('span', { class: 'muted' }, t(f.source === 'console' ? 'src.console' : f.source === 'probe' ? 'src.probe' : 'src.both'))),
+          : h('div', { class: 'chips chips-compact' }, SEVERITIES.filter(s => al[s]).map(s => { const c = sevChip(s, String(al[s])); c.title = `${al[s]} ${t(`sev.${s}`).toLowerCase()}`; return c; }))),
+        h('td', { class: 'nowrap' }, activityText(f.lastActionAt || f.updatedAt)),
+        h('td', { class: 'col-source' }, h('span', { class: 'muted' }, t(f.source === 'console' ? 'src.console' : f.source === 'probe' ? 'src.probe' : 'src.both'))),
       );
     })),
   );
@@ -216,8 +224,8 @@ function renderWidgets(view) {
   const d = S.data;
   const byUrl = new Map();
   for (const f of d.docs) for (const w of f.widgets || []) {
-    const key = w.url || `plugin:${w.widgetId || w.title}`;
-    const e = byUrl.get(key) || { url: w.url, host: w.host, title: w.title || w.widgetName, access: 'none', docs: new Map() };
+    const key = cleanUrl(w) || `plugin:${w.widgetId || w.title}`;
+    const e = byUrl.get(key) || { url: cleanUrl(w), host: w.host, title: w.title || w.widgetName, access: 'none', docs: new Map() };
     if (['none', 'read table', 'full'].indexOf(w.access) > ['none', 'read table', 'full'].indexOf(e.access)) e.access = w.access;
     e.docs.set(f.docId, f);
     byUrl.set(key, e);
@@ -375,7 +383,10 @@ function renderProbes(view) {
     h('section', { class: 'section' }, h('h2', {}, t('probes.steps')),
       h('div', { class: 'card' },
         h('ol', { class: 'steps' }, [1, 2, 3, 4].map(n => h('li', {}, t(`probes.step${n}`)))),
-        h('div', { class: 'copy-row' }, h('span', { class: 'muted' }, t('probes.url')), h('code', {}, probeUrl || '—'), h('button', { class: 'btn btn-sm', 'aria-label': t('probes.url'), on: { click: () => copy(probeUrl) } }, icon('copy', { size: 14 }))),
+        h('div', { class: 'copy-row' }, h('span', { class: 'muted grow' }, t('probes.url')),
+          h('button', { class: 'btn btn-sm btn-primary', disabled: !probeUrl, on: { click: () => copy(probeUrl) } }, icon('copy', { size: 14 }), t('probes.copy'))),
+        // L'adresse est longue (elle porte la clé du formulaire et la politique) : on la cache derrière un détail.
+        probeUrl ? h('details', { class: 'copy-details' }, h('summary', {}, t('probes.showUrl')), h('code', {}, probeUrl)) : null,
         h('p', { class: 'muted copy-row' }, icon('info', { size: 14 }), t(MODE === 'grist' ? (probeUrl ? 'probes.urlGrist' : 'probes.urlNeedForm') : 'probes.secretNote')))),
     h('section', { class: 'section' }, h('h2', {}, `${t('probes.installed')} (${withProbe.length})`), h('div', { class: 'card table-wrap' }, list(withProbe, true))),
     h('section', { class: 'section' }, h('h2', {}, `${t('probes.missing')} (${without.length})`), h('div', { class: 'card table-wrap' }, list(without, false))),
@@ -383,11 +394,40 @@ function renderProbes(view) {
 }
 
 // ---------- Tiroir d'un document ----------
-function openDrawer(docId) { S.openDoc = docId; renderDrawer(); }
+function openDrawer(docId) { if (S.openDoc !== docId) S.drawerTab = 'summary'; S.openDoc = docId; renderDrawer(); }
 function closeDrawer() { S.openDoc = null; renderDrawer(); }
 
 function section(iconName, titleKey, ...children) {
   return h('section', { class: 'drawer-section' }, h('h3', {}, icon(iconName, { size: 15 }), t(titleKey)), ...children);
+}
+
+function aclTitle(g) {
+  if (g.kind === 'special') return t('acl.special', { name: t(`acl.special.${g.special}`) === `acl.special.${g.special}` ? g.columns : t(`acl.special.${g.special}`) });
+  if (g.kind === 'default') return t('acl.default');
+  if (g.kind === 'table') return t('acl.table', { table: g.table });
+  return t('acl.columns', { table: g.table, columns: g.columns });
+}
+
+const permChip = (letter, sign) => h('span', { class: `perm perm-${sign === '+' ? 'allow' : 'deny'}`, title: `${sign === '+' ? t('acl.allow') : t('acl.deny')} : ${t(`acl.perm.${letter}`)}` }, sign === '+' ? '✓' : '✕', ' ', t(`acl.perm.${letter}`));
+
+// Un bloc comme dans l'écran « Règles d'accès » de Grist : le titre de la ressource, puis une ligne par règle (condition, droits).
+function aclBlock(g) {
+  return h('section', { class: 'acl-block' },
+    h('header', { class: 'acl-title' }, aclTitle(g)),
+    h('div', { class: 'acl-head' }, h('span', {}, t('acl.condition')), h('span', {}, t('acl.permissions'))),
+    g.rules.map(r => h('div', { class: `acl-rule${r.memo === INVENTORY_MEMO ? ' is-inventory' : ''}` },
+      h('div', { class: 'acl-cond' },
+        r.everyone ? h('span', { class: 'acl-everyone' }, t('acl.everyone')) : h('code', { class: 'acl-formula' }, r.formula),
+        r.memo ? h('div', { class: 'acl-memo' }, r.memo) : null),
+      h('div', { class: 'acl-perms' }, PERMISSION_ORDER.filter(k => r.permissions[k]).map(k => permChip(k, r.permissions[k])), Object.keys(r.permissions).length ? null : h('span', { class: 'muted' }, r.raw || '—')))));
+}
+
+const ROLE_ORDER = { owners: 0, editors: 1, viewers: 2 };
+const DRAWER_TABS = ['summary', 'access', 'widgets', 'rules', 'structure'];
+
+function tile(tab, label, value, sub, tone) {
+  return h('button', { class: `tile${tone ? ` tile-${tone}` : ''}`, type: 'button', on: { click: () => { S.drawerTab = tab; renderDrawer(); } } },
+    h('span', { class: 'tile-label' }, label), h('span', { class: 'tile-value' }, value), h('span', { class: 'tile-sub' }, sub || ' '));
 }
 
 function renderDrawer() {
@@ -395,52 +435,123 @@ function renderDrawer() {
   const f = S.data?.docs.find(x => x.docId === S.openDoc);
   el.hidden = !f;
   if (!f) { el.replaceChildren(); return; }
+  const tab = DRAWER_TABS.includes(S.drawerTab) ? S.drawerTab : 'summary';
   const alerts = docAlerts(f.docId);
-  const unread = h('span', { class: 'chip chip-muted' }, t('detail.unreadable'));
+  const worst = SEVERITIES.find(sev => alerts.some(a => a.severity === sev));
+  const unread = (what = 'detail.unreadable') => h('p', { class: 'muted note' }, t(what));
   const trusted = w => hostMatches(w.host, S.data.policy.trustedWidgetHosts);
   const dsi = (S.data.policy.dsiAccountEmail || '').toLowerCase();
   const internal = S.data.policy.internalEmailDomains || [];
+  const isExternal = u => u.email !== dsi && internal.length && !internal.some(dm => u.email.endsWith(dm.startsWith('.') ? dm : `@${dm}`));
+  const users = f.access ? [...f.access.users].sort((x, y) => (ROLE_ORDER[x.role] ?? 9) - (ROLE_ORDER[y.role] ?? 9) || x.email.localeCompare(y.email)) : [];
+  const owners = users.filter(u => u.role === 'owners').length;
+  const custom = f.widgets ? f.widgets.filter(w => !isProbe(w)) : null;
+  const probes = f.widgets ? f.widgets.filter(isProbe) : [];
+  const probeSeen = f.probe?.collectedAt || (f.source === 'probe' ? f.collectedAt : null);
+  const fullCount = (custom || []).filter(w => w.access === 'full').length;
+  const untrustedCount = (custom || []).filter(w => !trusted(w)).length;
+  const pub = publicRole(f);
+  const aclRules = f.acl?.rules || [];
+  const shares = f.shares || [];
+  const webhooks = f.webhooks || [];
+  const rulesCount = aclRules.filter(r => r.memo !== INVENTORY_MEMO).length + shares.length + webhooks.length;
+
+  // --- Résumé : ce qui demande de l'attention, avec quoi faire, puis d'où viennent les informations.
+  const summary = [
+    h('h3', { class: 'drawer-h' }, t('drawer.alertsTitle')),
+    alerts.length === 0
+      ? h('div', { class: 'callout callout-ok' }, icon('check', { size: 16 }), t('drawer.alertsNone'))
+      : alerts.map(a => h('article', { class: `alert-card sev-${a.severity}` },
+        h('header', {}, sevChip(a.severity, ''), h('strong', {}, t(`rule.${a.rule}.name`))),
+        h('p', { class: 'alert-card-text' }, alertText(t, a)),
+        t(`rule.${a.rule}.fix`) !== `rule.${a.rule}.fix` ? h('p', { class: 'alert-card-fix' }, h('b', {}, `${t('drawer.todo')} : `), t(`rule.${a.rule}.fix`)) : null)),
+    h('h3', { class: 'drawer-h' }, t('drawer.about')),
+    h('dl', { class: 'kv' },
+      h('dt', {}, t('col.source')), h('dd', {}, t(f.source === 'console' ? 'src.console' : f.source === 'probe' ? 'src.probe' : 'src.both')),
+      h('dt', {}, t('detail.collectedAt')), h('dd', {}, fmtDate(f.collectedAt)),
+      h('dt', {}, t('col.activity')), h('dd', {}, `${activityText(f.updatedAt)} (${fmtDate(f.updatedAt)})`),
+      f.lastAction || f.lastActionAt ? [h('dt', {}, t('detail.lastAction')), h('dd', {}, f.lastActionAt ? fmtDate(f.lastActionAt) : `n° ${f.lastAction.n}`)] : null,
+      h('dt', {}, 'Probe'), h('dd', probeSeen ? {} : { class: 'muted' }, probeSeen ? fmtDate(probeSeen) : t('detail.noProbe')),
+      f.errors?.length ? [h('dt', {}, t('detail.unreadable')), h('dd', {}, t('detail.errors', { parts: [...new Set(f.errors.map(e => e.part))].join(', ') }))] : null),
+  ];
+
+  // --- Accès
+  const access = [
+    h('p', { class: 'muted note' }, t('drawer.accessHelp')),
+    !f.access ? h('div', { class: 'callout' }, icon('lock', { size: 16 }), t('detail.noAccess')) : [
+      pub ? h('div', { class: 'irow irow-warn' }, h('span', { class: 'irow-main' }, h('strong', {}, t('public.open', { role: t(`role.${pub}`) }))), h('span', { class: 'chip chip-warn' }, icon('globe', { size: 12 }), t('col.public'))) : null,
+      ...users.map(u => h('div', { class: 'irow' },
+        h('span', { class: 'irow-main' }, h('strong', {}, u.name || u.email), u.name ? h('span', { class: 'irow-sub' }, u.email) : null),
+        isExternal(u) ? h('span', { class: 'chip chip-warn' }, t('detail.external')) : null,
+        h('span', { class: u.role === 'owners' ? 'chip chip-strong' : 'chip' }, t(`role.${u.role}`)),
+        u.source !== 'unknown' ? h('span', { class: 'irow-note' }, t(u.source === 'direct' ? 'detail.direct' : 'detail.inherited')) : null)),
+    ],
+  ];
+
+  // --- Widgets
+  const widgets = [
+    h('p', { class: 'muted note' }, t('drawer.widgetsHelp')),
+    probes.length || probeSeen ? h('div', { class: 'irow irow-probe' }, h('span', { class: 'irow-main' }, h('strong', {}, icon('probe', { size: 14 }), ' ', t('drawer.probeHere')), h('span', { class: 'irow-sub' }, probes[0]?.page ? `${t('detail.page')} ${probes[0].page}` : t('drawer.probeHereSub'))), h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('drawer.probeOn'))) : null,
+    !custom ? unread() : custom.length === 0 ? h('div', { class: 'callout' }, t('detail.noWidget'))
+      : custom.map(w => h('article', { class: `card-item${w.access === 'full' && !trusted(w) ? ' is-risk' : ''}` },
+        h('header', {}, h('strong', {}, w.title || w.widgetName || '—'), w.page ? h('span', { class: 'irow-sub' }, `${t('detail.page')} ${w.page}`) : null),
+        h('div', { class: 'chips' },
+          h('span', { class: `chip ${w.access === 'full' ? 'chip-warn' : 'chip-muted'}` }, t(`access.${w.access}`)),
+          h('span', { class: `chip ${trusted(w) ? 'chip-ok' : 'chip-warn'}` }, t(trusted(w) ? 'detail.trusted' : 'detail.untrusted')),
+          w.url && /^http:/i.test(w.url) ? h('span', { class: 'chip chip-critical' }, 'HTTP') : null),
+        w.url ? h('div', { class: 'mono url', title: cleanUrl(w) }, cleanUrl(w)) : null)),
+  ];
+
+  // --- Règles d'accès, partages, webhooks
+  const rulesTab = [
+    h('p', { class: 'muted note' }, t('drawer.rulesHelp')),
+    h('h3', { class: 'drawer-h' }, t('detail.acl')),
+    !f.acl ? unread() : aclRules.length === 0 ? h('div', { class: 'callout' }, t('detail.noAcl')) : h('div', { class: 'acl' }, groupRules(aclRules).map(aclBlock)),
+    h('h3', { class: 'drawer-h' }, t('detail.shares')),
+    !f.shares ? unread() : shares.length === 0 ? h('div', { class: 'callout' }, t('detail.noShares'))
+      : shares.map(sh => h('div', { class: 'irow' }, h('span', { class: 'irow-main' }, h('strong', {}, sh.label || '—')), h('span', { class: `chip ${sh.published ? 'chip-warn' : 'chip-muted'}` }, t(sh.published ? 'detail.published' : 'detail.notPublished')))),
+    h('h3', { class: 'drawer-h' }, t('drawer.webhooks')),
+    !f.webhooks ? unread() : webhooks.length === 0 ? h('div', { class: 'callout' }, t('drawer.noWebhooks'))
+      : webhooks.map(w => h('div', { class: 'irow' }, h('span', { class: 'irow-main' }, h('strong', { class: 'mono url' }, w.url || '—'), w.table ? h('span', { class: 'irow-sub' }, w.table) : null), w.enabled ? null : h('span', { class: 'chip chip-muted' }, t('drawer.webhookOff')))),
+  ];
+
+  // --- Structure
+  const structure = [
+    h('p', { class: 'muted note' }, t('drawer.structureHelp')),
+    !f.tables ? unread() : [
+      h('p', { class: 'muted' }, `${t('detail.tables', { n: f.tables.length })}${f.pages ? ` · ${t('drawer.pageCount', { n: f.pages.length })}` : ''}`),
+      h('table', { class: 'mini' }, h('tbody', {}, f.tables.map(tb => h('tr', {}, h('td', {}, h('strong', {}, tb.id)), h('td', { class: 'muted' }, tb.columns != null ? t('detail.columns', { n: tb.columns }) : ''))))),
+      f.pages?.length ? h('p', { class: 'muted note' }, `${t('detail.pages', { n: f.pages.length })} : ${f.pages.map(pg => (typeof pg === 'string' ? pg : pg.name)).join(', ')}`) : null,
+    ],
+  ];
+
+  const bodies = { summary, access, widgets, rules: rulesTab, structure };
+  const badge = (n, tone) => (n ? h('span', { class: `tab-badge${tone ? ` tab-badge-${tone}` : ''}` }, String(n)) : null);
+  const tabs = [
+    ['summary', badge(alerts.length, worst === 'critical' ? 'danger' : worst === 'warn' ? 'warn' : '')],
+    ['access', f.access ? badge(users.length) : null],
+    ['widgets', custom ? badge(custom.length, fullCount ? 'warn' : '') : null],
+    ['rules', badge(rulesCount)],
+    ['structure', f.tables ? badge(f.tables.length) : null],
+  ];
+
   el.replaceChildren(
     h('div', { class: 'drawer-head' },
-      h('div', { class: 'grow' }, h('h2', { id: 'drawer-title' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
+      h('div', { class: 'grow' },
+        h('h2', { id: 'drawer-title' }, docName(f)),
+        h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › ')),
+        h('div', { class: 'status-line' }, worst ? sevChip(worst, t('drawer.status.alerts', { n: alerts.length })) : h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('drawer.status.ok')))),
       f.url ? h('a', { class: 'btn btn-sm', href: f.url, target: '_blank', rel: 'noopener noreferrer' }, icon('external', { size: 13 }), t('detail.open')) : null,
       h('button', { class: 'btn btn-icon btn-sm btn-quiet', 'aria-label': t('detail.close'), on: { click: closeDrawer } }, icon('close'))),
-    h('div', { class: 'drawer-body' },
-      section('alert', 'detail.alerts', alerts.length === 0
-        ? h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('docs.noAlert'))
-        : h('div', { class: 'alerts-box' }, alerts.map(a => h('div', { class: 'alert-row' }, h('span', { class: 'alert-sev' }, sevChip(a.severity, '')), h('span', { class: 'alert-title' }, t(`rule.${a.rule}.name`)), h('span', {}), h('span', { class: 'alert-text' }, alertText(t, a)))))),
-      section('users', 'detail.access', !f.access ? h('p', { class: 'muted' }, t('detail.noAccess')) : [
-        publicRole(f) ? h('div', { class: 'item' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, t('public.open', { role: t(`role.${publicRole(f)}`) }))), h('span', { class: 'chip chip-warn' }, icon('globe', { size: 12 }), t('col.public'))) : null,
-        ...f.access.users.map(u => h('div', { class: 'item' },
-          h('span', { class: 'grow' }, h('span', { class: 'title' }, u.name || u.email), u.name ? h('span', { class: 'muted' }, ` · ${u.email}`) : null),
-          u.email !== dsi && internal.length && !internal.some(dm => u.email.endsWith(dm.startsWith('.') ? dm : `@${dm}`)) ? h('span', { class: 'chip chip-warn' }, t('detail.external')) : null,
-          h('span', { class: 'chip' }, t(`role.${u.role}`)),
-          u.source !== 'unknown' ? h('span', { class: 'muted' }, t(u.source === 'direct' ? 'detail.direct' : 'detail.inherited')) : null)),
-      ]),
-      section('widget', 'detail.widgets', !f.widgets ? unread : f.widgets.length === 0 ? h('p', { class: 'muted' }, t('detail.noWidget'))
-        : f.widgets.map(w => h('div', { class: 'item' },
-          h('span', { class: 'grow' }, h('span', { class: 'title' }, w.title || w.widgetName || '—'), w.page ? h('span', { class: 'muted' }, ` · ${w.page}`) : null, w.url ? h('div', { class: 'mono muted' }, w.url) : null),
-          h('span', { class: `chip ${w.access === 'full' ? 'chip-warn' : 'chip-muted'}` }, t(`access.${w.access}`)),
-          h('span', { class: `chip ${trusted(w) ? 'chip-ok' : 'chip-warn'}` }, t(trusted(w) ? 'detail.trusted' : 'detail.untrusted'))))),
-      section('rules', 'detail.acl', !f.acl ? unread : f.acl.rules.length === 0 ? h('p', { class: 'muted' }, t('detail.noAcl'))
-        : [h('p', { class: 'muted' }, t('detail.aclRules', { n: f.acl.rules.length })), ...f.acl.rules.map(r => h('div', { class: 'item' },
-          h('span', { class: 'grow' }, h('span', { class: 'title' }, `${r.table}${r.columns && r.columns !== '*' ? ` · ${r.columns}` : ''}`), h('div', { class: 'mono muted' }, r.formula || '—')),
-          h('span', { class: 'chip' }, r.permissions || '—')))]),
-      section('link', 'detail.shares', !f.shares ? unread : f.shares.length === 0 ? h('p', { class: 'muted' }, t('detail.noShares'))
-        : f.shares.map(s => h('div', { class: 'item' }, h('span', { class: 'grow title' }, s.label || '—'), h('span', { class: `chip ${s.published ? 'chip-warn' : 'chip-muted'}` }, t(s.published ? 'detail.published' : 'detail.notPublished'))))),
-      section('list', 'detail.structure', f.tables ? [
-        h('p', { class: 'muted' }, `${t('detail.tables', { n: f.tables.length })}${f.pages ? ` · ${t('detail.pages', { n: f.pages.length })}` : ''}`),
-        h('div', { class: 'chips' }, f.tables.map(tb => h('span', { class: 'chip' }, tb.id, tb.columns != null ? h('span', { class: 'muted' }, ` ${t('detail.columns', { n: tb.columns })}`) : null))),
-      ] : unread),
-      section('clock', 'detail.collect', h('dl', { class: 'kv' },
-        h('dt', {}, t('col.source')), h('dd', {}, t(f.source === 'console' ? 'src.console' : f.source === 'probe' ? 'src.probe' : 'src.both')),
-        h('dt', {}, t('detail.collectedAt')), h('dd', {}, fmtDate(f.collectedAt)),
-        h('dt', {}, t('col.activity')), h('dd', {}, `${activityText(f.updatedAt)} (${fmtDate(f.updatedAt)})`),
-        f.lastAction || f.lastActionAt ? [h('dt', {}, t('detail.lastAction')), h('dd', {}, f.lastActionAt ? fmtDate(f.lastActionAt) : `n° ${f.lastAction.n}`)] : null,
-        f.probe ? [h('dt', {}, t('detail.probeSeen')), h('dd', {}, fmtDate(f.probe.collectedAt))] : [h('dt', {}, 'Probe'), h('dd', { class: 'muted' }, t('detail.noProbe'))],
-        f.errors?.length ? [h('dt', {}, t('detail.unreadable')), h('dd', {}, t('detail.errors', { parts: [...new Set(f.errors.map(e => e.part))].join(', ') }))] : null,
-      )),
-    ),
+    h('div', { class: 'tiles' },
+      tile('access', t('drawer.tile.people'), f.access ? String(users.length) : '—', f.access ? t('drawer.owners', { n: owners }) : t('drawer.unread'), f.access && owners < 2 ? 'warn' : ''),
+      tile('access', t('drawer.tile.public'), pub ? t('drawer.open') : f.access ? t('drawer.no') : '—', pub ? t(`role.${pub}`) : f.access ? '' : t('drawer.unread'), pub ? 'danger' : ''),
+      tile('widgets', t('drawer.tile.widgets'), custom ? String(custom.length) : '—', custom ? (fullCount ? t('drawer.fullAccess', { n: fullCount }) : t('drawer.noFullAccess')) : t('drawer.unread'), fullCount || untrustedCount ? 'warn' : ''),
+      tile('summary', t('drawer.tile.activity'), activityText(f.updatedAt), fmtDate(f.updatedAt))),
+    h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, b]) => h('button', {
+      class: 'tab', role: 'tab', type: 'button', 'aria-selected': String(tab === id), on: { click: () => { S.drawerTab = id; renderDrawer(); } },
+    }, t(`drawer.tab.${id}`), b))),
+    h('div', { class: 'drawer-body', role: 'tabpanel' }, bodies[tab]),
   );
 }
 

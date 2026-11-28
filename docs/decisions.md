@@ -39,6 +39,13 @@ Décision d'Antoine : la version DSI tourne sur un **Grist dédié**, pas sur un
 
 - Politique de sécurité des pages : `script-src` autorise `'unsafe-eval'` dans `widget.html` et `probe/index.html`, parce que `grist-plugin-api.js` (hébergé par Grist) appelle `eval`. Sans cela, `window.grist` n'existe pas (constaté au premier essai réel). `style-src` autorise aussi `'unsafe-inline'` (le script de Grist pose des styles en ligne). Seules ces deux pages ont l'exception, la page du serveur Node reste stricte. Piste : héberger une copie du script sans `eval`.
 
+## V0.7 : la console côté DSI
+
+- La fiche d'un document est organisée en un résumé (quatre tuiles : personnes, accès public, widgets, dernière modification), des onglets (Résumé, Accès, Widgets, Règles et partages, Structure) et, pour chaque alerte, une ligne « À faire ». Les règles d'accès avancées reprennent l'écran de Grist : un bloc par ressource (colonnes, table, défaut, règles spéciales), la condition, et les droits Lire / Modifier / Créer / Supprimer / Structure en vert (autorisé) ou rouge (refusé).
+- La probe n'est plus un widget comme les autres : elle s'affiche « Présente », sans adresse. Son adresse (clé du formulaire, politique) n'est plus gardée dans les fiches (`probe: true`, adresse sans paramètres), et l'adresse à coller dans Grist est repliée dans la vue « Probes ».
+- Le nom du document n'est pas accessible à un widget (`getDocName` rend l'identifiant, constaté en réel) : la probe propose de le saisir (option du widget), sinon la console affiche « Document sans nom (identifiant) ». La collecte par l'API le remplace.
+- Liste des documents compactée (alertes en pastilles chiffrées, colonne source masquée quand la place manque).
+
 ## Backlog
 
 - Servir la politique aux probes sans recopier l'adresse (page publiée, ou route `/api/s/` en lecture).

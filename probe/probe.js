@@ -66,6 +66,9 @@ async function run() {
   try {
     if (!window.grist?.docApi) throw new Error(t('p.error.api'));
     const { fiche, owner, snapshotAt, raw } = await collect({ grist: window.grist });
+    S.persisted ??= await persist.read();
+    // Grist ne donne pas le nom du document à un widget (getDocName rend l'identifiant) : la personne peut le saisir, il accompagne la fiche.
+    if (S.persisted?.name) fiche.name = S.persisted.name;
     S.fiche = fiche; S.owner = owner; S.raw = raw;
 
     // La date de dernière action : le numéro vu la dernière fois, et l'heure de son apparition.
@@ -135,6 +138,12 @@ async function send(force = false) {
 async function sendNow() { S.busy = true; render(); await send(true); S.busy = false; render(); }
 
 // ---------- Installation : les deux règles du compte d'inventaire ----------
+async function saveName(value) {
+  S.persisted ??= {}; S.persisted.name = value.trim().slice(0, 120); S.dirty = true;
+  await persist.write(S.persisted); S.dirty = false; S.silentNext = true;
+  await run();
+}
+
 async function declareInvited() {
   S.persisted ??= {}; S.persisted.invited = new Date().toISOString(); S.dirty = true;
   await persist.write(S.persisted); S.dirty = false; S.silentNext = true;
@@ -230,6 +239,9 @@ function renderSetup() {
   const { email, rules, invited } = installState();
   if (!validAccountEmail(email)) out.push(note('warn', t('p.noAccount')));
   out.push(h('p', { class: 'p-lead' }, t('p.setup.intro')));
+  const nameInput = h('input', { id: 'p-name', type: 'text', maxlength: '120', autocomplete: 'off', placeholder: t('p.name.placeholder'), value: S.persisted?.name || '' });
+  out.push(h('section', { class: 'p-name' }, h('label', { for: 'p-name' }, t('p.name.label')), h('div', { class: 'p-name-row' }, nameInput,
+    h('button', { class: 'btn btn-sm', disabled: S.busy, on: { click: () => saveName(nameInput.value) } }, icon('check', { size: 14 }), t('p.name.save'))), h('p', { class: 'help' }, t('p.name.help'))));
   const can = S.owner && validAccountEmail(email);
   const rulesDone = Boolean(rules?.complete);
   const invitedOk = invited?.role === 'viewers';

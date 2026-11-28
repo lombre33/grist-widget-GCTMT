@@ -43,6 +43,16 @@ function protocolOf(url) {
 }
 
 // Les widgets personnalisés : les sections de type « custom », dont la configuration est dans options.customView (une chaîne JSON dans une chaîne JSON).
+// Le widget « Major Tom » (la probe) : son adresse porte la clé du formulaire de dépôt et la politique. On ne la garde pas dans la fiche (elle gonflerait la ligne et la clé n'a rien à y faire) :
+// on note seulement que la probe est là, avec son adresse sans paramètres.
+export function probeUrl(url) {
+  try {
+    const u = new URL(url);
+    if (!/\/probe\/index\.html$/.test(u.pathname) || !['share', 'console', 'grist'].some(k => u.searchParams.has(k))) return null;
+    return `${u.origin}${u.pathname}`;
+  } catch (error) { return null; }
+}
+
 export function widgetsFromSections(sections = [], views = [], tables = []) {
   const viewName = new Map(views.map(v => [v.id, v.name]));
   const tableId = new Map(tables.map(t => [t.id, t.tableId]));
@@ -52,8 +62,11 @@ export function widgetsFromSections(sections = [], views = [], tables = []) {
     const options = parseJson(s.options);
     const custom = parseJson(options.customView);
     const def = custom.widgetDef || {};
-    const url = custom.url || def.url || null;
+    const rawUrl = custom.url || def.url || null;
+    const probe = rawUrl ? probeUrl(rawUrl) : null;
+    const url = probe || rawUrl;
     widgets.push({
+      probe: Boolean(probe),
       sectionId: s.id,
       title: s.title || def.name || '',
       page: viewName.get(s.parentId) || '',

@@ -57,6 +57,15 @@ export const RULE_STRINGS = {
   'part.shares': { fr: 'partages par lien', en: 'link shares' },
   'part.tables': { fr: 'tables', en: 'tables' },
   'part.widgets': { fr: 'widgets', en: 'widgets' },
+  'rule.widget-full-untrusted.fix': { fr: 'Retirez ce widget, ou réduisez son accès à « lecture de la table ». S’il est sûr, ajoutez son hôte aux hôtes de confiance (Règles de sécurité).', en: 'Remove this widget, or reduce its access to “read table”. If it is safe, add its host to the trusted hosts (Security rules).' },
+  'rule.widget-untrusted.fix': { fr: 'Vérifiez d’où vient ce widget. S’il est sûr, ajoutez son hôte aux hôtes de confiance (Règles de sécurité) ; sinon retirez-le.', en: 'Check where this widget comes from. If it is safe, add its host to the trusted hosts (Security rules); otherwise remove it.' },
+  'rule.widget-insecure-url.fix': { fr: 'Remplacez l’adresse du widget par une adresse en https.', en: 'Replace the widget address with an https address.' },
+  'rule.widget-unpinned.fix': { fr: 'Utilisez une adresse qui fige la version (étiquette ou commit) au lieu de « main » ou « latest ».', en: 'Use an address that pins the version (tag or commit) instead of “main” or “latest”.' },
+  'rule.public-link.fix': { fr: 'Dans Grist, Partager : retirez « Tout le monde » ou ramenez-le à lecteur, sauf si le document est fait pour être public.', en: 'In Grist, Share: remove “Anyone” or lower it to viewer, unless the document is meant to be public.' },
+  'rule.external-guest.fix': { fr: 'Vérifiez que cette personne doit encore avoir accès (Partager) ; sinon retirez-la.', en: 'Check this person still needs access (Share); otherwise remove them.' },
+  'rule.single-owner.fix': { fr: 'Ajoutez un second propriétaire (Partager), pour que le document ne soit pas orphelin.', en: 'Add a second owner (Share) so the document is not orphaned.' },
+  'rule.published-form.fix': { fr: 'Vérifiez que ce formulaire ou cette page doit rester public ; sinon dépubliez-le dans Grist.', en: 'Check this form or page should stay public; otherwise unpublish it in Grist.' },
+  'rule.inactive.fix': { fr: 'Demandez au propriétaire si le document sert encore ; sinon archivez-le ou supprimez-le.', en: 'Ask the owner whether the document is still used; otherwise archive or delete it.' },
   'rule.partial-collect.alert': { fr: 'Non lu : {parts}.', en: 'Not read: {parts}.' },
 };
 
