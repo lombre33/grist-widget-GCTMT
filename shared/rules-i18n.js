@@ -6,6 +6,7 @@ export const RULE_STRINGS = {
 
   'role.owners': { fr: 'Propriétaire', en: 'Owner' },
   'role.editors': { fr: 'Éditeur', en: 'Editor' },
+  'role.rule': { fr: 'désigné par une règle d’accès', en: 'designated by an access rule' },
   'role.viewers': { fr: 'Lecteur', en: 'Viewer' },
   'role.guests': { fr: 'Invité', en: 'Guest' },
 
@@ -45,6 +46,10 @@ export const RULE_STRINGS = {
   'rule.published-form.desc': { fr: 'Un lien public permet de remplir un formulaire ou de voir une page sans compte.', en: 'A public link lets anyone fill a form or see a page without an account.' },
   'rule.published-form.alert': { fr: '{count} {count|partage publié|partages publiés} par lien.', en: '{count} {count|link share|link shares} published.' },
 
+  'rule.probe-removed.name': { fr: 'Probe retirée', en: 'Probe removed' },
+  'rule.probe-removed.desc': { fr: 'Le document avait une probe (elle a déposé une fiche) et son widget n’y est plus : le document n’est plus suivi que par la collecte du compte de service.', en: 'The document had a probe (it sent a record) and its widget is gone: the document is now only followed by the service account collection.' },
+  'rule.probe-removed.alert': { fr: 'La probe a été retirée du document (dernière fiche reçue le {date}).', en: 'The probe was removed from the document (last record received on {date}).' },
+  'rule.probe-removed.fix': { fr: 'Demandez au propriétaire pourquoi, et de remettre la probe si le document doit rester suivi. Le compte d’inventaire garde son accès et ses règles : retirez-les si le document sort du périmètre.', en: 'Ask the owner why, and to put the probe back if the document must stay followed. The inventory account keeps its access and rules: remove them if the document leaves the scope.' },
   'rule.inactive.name': { fr: 'Document inactif', en: 'Inactive document' },
   'rule.inactive.desc': { fr: 'Aucune modification depuis plus longtemps que le délai fixé.', en: 'No change for longer than the set delay.' },
   'rule.inactive.alert': { fr: 'Aucune modification depuis {days} jours.', en: 'No change for {days} days.' },
@@ -76,6 +81,7 @@ export function alertText(t, alert) {
   if (p.role) p.role = t(`role.${p.role}`);
   if (p.access) p.access = t(`access.${p.access}`);
   if (!p.page) p.page = '?';
+  if (p.date) p.date = String(p.date).slice(0, 10);
   if (alert.rule === 'partial-collect') p.parts = String(p.parts || '').split(', ').filter(Boolean).map(k => (PARTS.includes(k) ? t(`part.${k}`) : k)).join(', ');
   return t(`rule.${alert.rule}.alert`, p);
 }

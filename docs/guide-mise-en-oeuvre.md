@@ -24,6 +24,17 @@ Les widgets chargent `grist-plugin-api.js` depuis `https://docs.getgrist.com`. S
 
 La clé de partage du formulaire est le seul secret de la probe : elle ne permet que de déposer une fiche. Elle est visible de qui lit la configuration du widget dans un document : ne la réutilisez pas ailleurs, et republiez le formulaire si elle fuit. Quelqu'un qui la connaît peut déposer une fiche inventée : la console écarte les champs inconnus et ne traite que des fiches, jamais de données.
 
+### Si Grist refuse la collecte du navigateur : le collecteur
+
+Grist refuse volontairement les appels portant une clé (en-tête `Authorization`) ou un cookie quand ils viennent d'un autre site que le sien : c'est ce que montre le message « Blocage d'une requête multiorigine » de la console du navigateur. Une console servie par GitHub Pages ne peut donc pas lancer la collecte par l'API, et une probe servie par GitHub Pages ne peut pas lire les personnes avec la session. Deux sorties :
+
+- **Servir la console et la probe depuis le même hôte que Grist** (un chemin dédié derrière le proxy, ou un sous-domaine du même domaine de base pour un Grist à sous-domaines). Tout marche alors depuis le navigateur.
+- **Lancer le collecteur** depuis une machine : `DSI_DOC_KEY=<clé> npm run collect -- --doc https://<hôte>/o/<org>/doc/<identifiant du document de la DSI>`. Il fait la même collecte que le bouton, avec l'instance et la clé du compte de service enregistrées dans la vue « Probes », et écrit dans le document de la DSI ; la console n'a plus qu'à afficher. À planifier chaque nuit (cron, tâche planifiée, ou GitHub Actions : voir `docs/exemples/collecte.yml`, en pesant le passage des métadonnées par GitHub). Les probes, elles, continuent de déposer par le formulaire, qui fonctionne depuis n'importe quel site.
+
+Le collecteur est ce qui permet de **voir qu'une probe a été retirée** : la collecte voit la liste des widgets du document, et une probe qui avait déposé une fiche mais dont le widget a disparu devient une alerte « Probe retirée » et passe dans la section du même nom de la vue « Probes ».
+
+**Table d'appairage des règles d'accès.** Quand le document utilise des attributs utilisateur (une table qui relie les adresses à des équipes ou des rôles), la probe lit la colonne d'adresses de cette table, et elle seule, pour dire qui les règles désignent ; la console l'affiche dans l'onglet « Accès » et applique la règle « invité externe » à ces adresses. C'est la seule lecture de contenu de la probe : elle se désactive par une case à cocher dans l'onglet Installation, et la probe affiche la table et la colonne lues.
+
 ### Variante : console avec son serveur
 
 Pour une console hors de Grist (ou si l'API de l'instance refuse les appels du navigateur), `npm start` lance un petit serveur Node qui garde la clé du compte de service.

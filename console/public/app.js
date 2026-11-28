@@ -8,6 +8,7 @@ import { STRINGS } from './strings.js';
 import { RULE_IDS, SEVERITIES, hostMatches, countBySeverity } from '../../shared/rules.js';
 import { encodePolicy } from '../../shared/policy-url.js';
 import { probeUrl } from '../../shared/fiche.js';
+import { probeStatus } from '../../shared/rules.js';
 import { groupRules, PERMISSION_ORDER } from './acl-view.js';
 
 const INVENTORY_MEMO = 'Ground Control : compte d’inventaire';
@@ -362,20 +363,25 @@ function gristSetupSections(d) {
       h('div', { class: 'field' }, h('label', { for: 's-form' }, t('probes.set.formLink')), form,
         st.shareOrigin ? h('p', { class: 'help' }, icon('check', { size: 12 }), ' ', t('probes.set.formOk', { origin: st.shareOrigin })) : null),
       h('div', { class: 'save-bar' }, h('button', { class: 'btn btn-primary', on: { click: save } }, icon('check'), t('probes.set.save')), msg))));
+  out.push(h('section', { class: 'section' }, h('h2', {}, t('probes.set.collectorTitle')),
+    h('div', { class: 'card fields' }, h('p', { class: 'help' }, t('probes.set.collectorHelp')),
+      h('code', { class: 'cmd' }, 'DSI_DOC_KEY=… npm run collect -- --doc https://<hôte-grist>/o/<org>/doc/<identifiant-de-ce-document>'))));
   return out;
 }
 
 function renderProbes(view) {
   const d = S.data;
-  const withProbe = d.docs.filter(f => f.source !== 'console');
-  const without = d.docs.filter(f => f.source === 'console');
+  const status = new Map(d.docs.map(f => [f.docId, probeStatus(f)]));
+  const removed = d.docs.filter(f => status.get(f.docId).state === 'removed');
+  const withProbe = d.docs.filter(f => f.source !== 'console' && status.get(f.docId).state !== 'removed');
+  const without = d.docs.filter(f => f.source === 'console' && status.get(f.docId).state !== 'removed');
   const probeUrl = probeAddress(d);
   const copy = text => navigator.clipboard?.writeText(text);
   const list = (docs, withDate) => docs.length === 0 ? h('div', { class: 'empty' }, withDate ? t('probes.noneSeen') : icon('check', { size: 28 }))
     : h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, t('probes.docCol')), withDate ? h('th', { scope: 'col' }, t('probes.lastSeen')) : null)),
       h('tbody', {}, docs.map(f => h('tr', { class: 'row', tabindex: 0, on: { click: () => openDrawer(f.docId), keydown: e => { if (e.key === 'Enter') openDrawer(f.docId); } } },
         h('td', {}, h('div', { class: 'name' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
-        withDate ? h('td', {}, fmtDate(f.probe?.collectedAt || f.collectedAt)) : null))));
+        withDate ? h('td', {}, fmtDate(status.get(f.docId).seenAt || f.probe?.collectedAt || f.collectedAt)) : null))));
   view.append(
     h('h1', {}, t('probes.title')),
     h('p', { class: 'sub' }, t('probes.sub')),
@@ -388,6 +394,7 @@ function renderProbes(view) {
         // L'adresse est longue (elle porte la clé du formulaire et la politique) : on la cache derrière un détail.
         probeUrl ? h('details', { class: 'copy-details' }, h('summary', {}, t('probes.showUrl')), h('code', {}, probeUrl)) : null,
         h('p', { class: 'muted copy-row' }, icon('info', { size: 14 }), t(MODE === 'grist' ? (probeUrl ? 'probes.urlGrist' : 'probes.urlNeedForm') : 'probes.secretNote')))),
+    removed.length ? h('section', { class: 'section' }, h('h2', {}, `${t('probes.removed')} (${removed.length})`), h('p', { class: 'muted note' }, t('probes.removedHelp')), h('div', { class: 'card table-wrap' }, list(removed, true))) : null,
     h('section', { class: 'section' }, h('h2', {}, `${t('probes.installed')} (${withProbe.length})`), h('div', { class: 'card table-wrap' }, list(withProbe, true))),
     h('section', { class: 'section' }, h('h2', {}, `${t('probes.missing')} (${without.length})`), h('div', { class: 'card table-wrap' }, list(without, false))),
   );
@@ -476,6 +483,7 @@ function renderDrawer() {
   ];
 
   // --- Accès
+  const attributeUsers = (f.attributeUsers || []).filter(a => a.emails?.length);
   const access = [
     h('p', { class: 'muted note' }, t('drawer.accessHelp')),
     f.access?.via ? h('p', { class: 'muted note' }, f.access.via === 'import' ? t('drawer.accessVia.import', { date: fmtDate(f.access.importedAt) }) : t('drawer.accessVia.session')) : null,
@@ -487,7 +495,13 @@ function renderDrawer() {
         h('span', { class: u.role === 'owners' ? 'chip chip-strong' : 'chip' }, t(`role.${u.role}`)),
         u.source !== 'unknown' ? h('span', { class: 'irow-note' }, t(u.source === 'direct' ? 'detail.direct' : 'detail.inherited')) : null)),
     ],
-  ];
+    // Les personnes que les règles d'accès désignent : la table d'appairage lue par la probe (colonne d'adresses seulement).
+    attributeUsers.length ? [h('h3', { class: 'drawer-h' }, t('drawer.attrTitle')), h('p', { class: 'muted note' }, t('drawer.attrHelp')),
+      ...attributeUsers.map(a => [h('p', { class: 'irow-sub' }, t('drawer.attrFrom', { table: a.table, column: a.column, n: a.emails.length })),
+        ...a.emails.map(email => h('div', { class: 'irow' }, h('span', { class: 'irow-main' }, h('strong', {}, email)),
+          isExternal({ email }) ? h('span', { class: 'chip chip-warn' }, t('detail.external')) : null,
+          (f.access?.users || []).some(u => u.email === email) ? h('span', { class: 'irow-note' }, t('drawer.attrAlsoShared')) : null))]).flat()] : null,
+  ].flat();
 
   // --- Widgets
   const widgets = [

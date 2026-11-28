@@ -43,6 +43,8 @@ const api = async (path, { method = 'GET', body } = {}) => {
 };
 const orgs = await api('/orgs'); const org = orgs[0];
 const [ws] = await api(`/orgs/${org.id}/workspaces`);
+// Le Grist d'essai est jetable : on retire les documents des essais précédents (sinon la collecte s'allonge à chaque passage).
+for (const d of ws.docs || []) await fetch(`${GRIST}/api/docs/${d.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${apiKey}` } });
 step(`connecté, org ${org.domain}, espace ${ws.name}`);
 
 async function newDoc(name, { widgets }) {
@@ -111,6 +113,14 @@ const other = await newDoc('Document agent', { widgets: [
   { title: 'Score IA', url: 'http://scoring.exemple-startup.io/widget', access: 'full' },
   { title: 'Major Tom', url: probeUrl.replace(/^https?:\/\/[^/]+/, FILES), access: 'full' },
 ] });
+// Une table d'appairage et la règle « attribut utilisateur » qui s'en sert : la probe doit en lire la colonne d'adresses, et elle seule.
+await api(`/docs/${other.docId}/apply`, { method: 'POST', body: [['AddTable', 'Equipes', [{ id: 'Email', type: 'Text' }, { id: 'Equipe', type: 'Text' }, { id: 'Secret', type: 'Text' }]]] });
+await api(`/docs/${other.docId}/tables/Equipes/records`, { method: 'POST', body: { records: [
+  { fields: { Email: 'julie@rh.gouv.fr', Equipe: 'RH', Secret: 'mot-de-passe-1' } }, { fields: { Email: 'prestataire@gmail.com', Equipe: 'Ext', Secret: 'mot-de-passe-2' } }] } });
+const defaultResource = (await api(`/docs/${other.docId}/tables/_grist_ACLResources/records`)).records.find(r => !r.fields.tableId || r.fields.tableId === '*')?.id ?? 1;
+await api(`/docs/${other.docId}/apply`, { method: 'POST', body: [
+  ['AddRecord', '_grist_ACLRules', null, { resource: defaultResource, aclFormula: '', permissionsText: '', rulePos: 1, userAttributes: JSON.stringify({ name: 'Equipe', tableId: 'Equipes', lookupColId: 'Email', charId: 'Email' }) }],
+] });
 const agent = await ctx.newPage(); watch(agent); current = agent;
 agent.on('request', r => { if (r.url().includes('usersForViewAs') && !globalThis.__viewAs) { globalThis.__viewAs = r.url(); console.log('  usersForViewAs :', r.url().slice(0, 100)); } });
 agent.on('response', async r => { if (r.url().includes('/api/s/')) console.log('  dépôt :', r.status(), r.url().slice(0, 100)); });
@@ -152,6 +162,9 @@ if (!fiche.access) {
   console.log('  lecture par la session :', info);
 }
 assert.ok(fiche.access && fiche.access.via === 'session' && fiche.access.users.some(u => u.email === 'antoine@test.gouv.fr' && u.role === 'owners'), 'la probe lit les personnes avec la session');
+assert.deepEqual(fiche.attributeUsers?.map(a => [a.table, a.column, a.emails.sort()]), [['Equipes', 'Email', ['julie@rh.gouv.fr', 'prestataire@gmail.com']]], 'adresses de la table d’appairage');
+assert.ok(!deposit.fields.Fiche.includes('mot-de-passe') && !deposit.fields.Fiche.includes('"Equipe":'), 'les autres colonnes ne sont pas déposées');
+step('probe : adresses de la table d’appairage lues (colonne e-mail seulement)');
 step(`probe : personnes lues avec la session (${fiche.access.users.length})`);
 assert.equal(fiche.name, 'Document agent', 'le nom du document est dans la fiche');
 assert.ok(fiche.widgets.some(w => w.host === 'scoring.exemple-startup.io' && w.access === 'full'), 'le widget existant est dans la fiche');
@@ -175,7 +188,7 @@ await con2.getByRole('button', { name: /Probes/ }).click();
 await con2.getByText('Documents avec une probe (1)').waitFor({ timeout: 20000 });
 step('console : la probe est listée');
 await con2.locator('.btn-primary', { hasText: 'Lancer la collecte' }).click();
-await con2.getByText(/Dernière collecte/).waitFor();
+await con2.getByText(/Dernière collecte/).waitFor({ timeout: 120000 });
 await page.waitForTimeout(3000);
 const cdocs = await con2.getByRole('button', { name: /Documents/ }).first().click().then(() => con2.locator('tr.row').count());
 console.log('  documents vus par la console après collecte API :', cdocs);
@@ -184,6 +197,9 @@ step('console : collecte par l’API depuis le navigateur');
 // La fiche du document dans le vrai Grist : le nom saisi dans la probe, la probe présente, les onglets.
 await con2.locator('tr.row', { hasText: 'Document agent' }).first().click();
 await con2.locator('#drawer h2').getByText('Document agent').waitFor();
+await con2.locator('.tab', { hasText: 'Accès' }).first().click();
+await con2.getByText('Personnes désignées par les règles d’accès').waitFor();
+await con2.getByText('prestataire@gmail.com').waitFor();
 await con2.locator('.tab', { hasText: 'Widgets' }).first().click();
 await con2.getByText('Probe Major Tom').waitFor();
 assert.ok(!(await con2.locator('#drawer').innerText()).includes('share='), 'l’adresse de la probe n’est pas affichée');
@@ -191,6 +207,25 @@ await con2.locator('#drawer').screenshot({ path: '/tmp/shots/real-drawer-widgets
 await con2.locator('.tab', { hasText: 'Résumé' }).first().click();
 await con2.locator('#drawer').screenshot({ path: '/tmp/shots/real-drawer-summary.png' }).catch(() => {});
 step('console : fiche du document (nom, probe présente sans son adresse)');
+// La probe est retirée du document par son propriétaire ; le collecteur (hors navigateur, comme pour un Grist qui refuse le CORS) lance la collecte, la console doit le voir.
+const sections = (await api(`/docs/${other.docId}/tables/_grist_Views_section/records`)).records;
+const probeSection = sections.find(r => r.fields.parentKey === 'custom' && String(r.fields.options).includes('/probe/index.html'));
+assert.ok(probeSection, 'la section de la probe existe');
+await api(`/docs/${other.docId}/apply`, { method: 'POST', body: [['RemoveViewSection', probeSection.id]] });
+const { execFileSync } = await import('node:child_process');
+const out = execFileSync('node', ['console/collector.mjs', '--doc', `${GRIST}/o/${org.domain}/doc/${dsi.docId}`], { env: { ...process.env, DSI_DOC_KEY: apiKey }, encoding: 'utf8' });
+console.log('  collecteur :', out.trim().split('\n').pop());
+assert.match(out, /Collecte terminée/);
+await page.reload(); await page.waitForTimeout(1500);
+await con2.getByRole('button', { name: /Probes/ }).click();
+await con2.getByText(/^Probe retirée \(\d+\)/).waitFor({ timeout: 20000 });
+await con2.getByRole('button', { name: /Alertes/ }).first().click();
+await con2.getByText('La probe a été retirée du document').first().waitFor({ timeout: 20000 });
+step('console : « probe retirée » détectée après la collecte du collecteur');
+await con2.getByRole('button', { name: /Probes/ }).click();
+await con2.locator('section', { has: con2.getByRole('heading', { name: /^Probe retirée/ }) }).locator('tr.row').first().click();
+await con2.locator('#drawer').getByText('La probe a été retirée').first().waitFor();
+await con2.locator('#drawer').screenshot({ path: '/tmp/shots/real-drawer-removed.png' }).catch(() => {});
 const err = await con2.locator('#notice').textContent().catch(() => '');
 if (err) console.log('  bandeau de la console :', err);
 

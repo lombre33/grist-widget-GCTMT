@@ -50,6 +50,9 @@ export const STRINGS = {
   'p.people.err.json': { fr: 'Ce texte n’est pas la liste attendue : copiez tout le contenu de l’onglet.', en: 'This text is not the expected list: copy the whole content of the tab.' },
   'p.people.err.format': { fr: 'Ce texte n’est pas une liste d’accès de Grist (il manque « users »).', en: 'This text is not a Grist access list (“users” is missing).' },
   'p.people.err.partial': { fr: 'Cette liste ne montre que vous : il faut être propriétaire du document pour voir toutes les personnes.', en: 'This list only shows you: you must own the document to see everyone.' },
+  'p.attr.label': { fr: 'Lire la table d’appairage des règles d’accès', en: 'Read the access rules mapping table' },
+  'p.attr.help': { fr: 'Les règles d’accès de ce document s’appuient sur : {tables}. La probe lit uniquement la colonne d’adresses e-mail de cette table pour dire à la DSI qui les règles désignent ; les autres colonnes ne sont ni gardées ni envoyées.', en: 'This document’s access rules rely on: {tables}. The probe only reads the email column of that table to tell the IT department whom the rules designate; other columns are neither kept nor sent.' },
+  'p.attr.read': { fr: '{n} adresses lues dans {table}.', en: '{n} addresses read in {table}.' },
   'p.noPeople': { fr: 'La liste des personnes n’est pas encore lue : voir l’étape « Lire les personnes ayant accès » (onglet Installation).', en: 'The people list has not been read yet: see the “Read who has access” step (Installation tab).' },
   'p.noAccount': { fr: 'La DSI n’a pas encore indiqué l’adresse du compte d’inventaire. Demandez-lui de la renseigner dans Ground Control (Règles de sécurité).', en: 'The IT department has not yet given the inventory account address. Ask them to set it in Ground Control (Security rules).' },
   'p.cfg.title': { fr: 'Relier ce document à la console', en: 'Connect this document to the console' },
@@ -71,6 +74,6 @@ export const STRINGS = {
   'p.about.people': { fr: 'Les personnes qui ont accès et leur rôle, le partage public', en: 'People with access and their role, public sharing' },
   'p.about.rules': { fr: 'Les règles d’accès avancées', en: 'Advanced access rules' },
   'p.about.shares': { fr: 'Les formulaires et pages publiés', en: 'Published forms and pages' },
-  'p.about.never': { fr: 'Jamais : le contenu des tables, des cellules ou des commentaires.', en: 'Never: the content of tables, cells or comments.' },
+  'p.about.never': { fr: 'Jamais : le contenu des tables, des cellules ou des commentaires. Seule exception, désactivable : la colonne d’adresses de la table d’appairage des règles d’accès, quand il y en a une.', en: 'Never: the content of tables, cells or comments. Single exception, which can be turned off: the email column of the access rules mapping table, when there is one.' },
   'p.theme': { fr: 'Changer de thème', en: 'Switch theme' },
 };

@@ -125,8 +125,15 @@ export function aclFromTables(resources = [], rules = []) {
   const resource = new Map(resources.map(r => [r.id, r]));
   const out = [];
   let userAttributes = 0;
+  const attributes = [];
   for (const r of rules) {
-    if (r.userAttributes) { userAttributes++; continue; }
+    if (r.userAttributes) {
+      userAttributes++;
+      // « Attribut utilisateur » : une table d'appairage (par exemple Équipes : e-mail, équipe) que les règles consultent pour savoir qui est qui.
+      const def = parseJson(r.userAttributes);
+      if (def.tableId && def.lookupColId) attributes.push({ name: def.name || '', tableId: def.tableId, lookupColId: def.lookupColId, charId: def.charId || '' });
+      continue;
+    }
     const res = resource.get(r.resource) || {};
     out.push({
       table: res.tableId || '',
@@ -137,7 +144,22 @@ export function aclFromTables(resources = [], rules = []) {
       position: r.rulePos ?? null,
     });
   }
-  return { rules: out, userAttributes };
+  return { rules: out, userAttributes, attributes };
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Les e-mails d'une colonne de la table d'appairage : seulement cette colonne, jamais les autres. `columns` : { colId: [valeurs] } (format de fetchTable).
+// Une colonne qui n'est pas une colonne d'adresses (aucune valeur ne ressemble à un e-mail) ne rend rien.
+export function emailsFromColumn(columns, colId, max = 500) {
+  const values = Array.isArray(columns?.[colId]) ? columns[colId] : [];
+  const seen = new Set();
+  for (const v of values) {
+    const email = String(v ?? '').trim().toLowerCase();
+    if (EMAIL_RE.test(email)) seen.add(email);
+    if (seen.size >= max) break;
+  }
+  return [...seen];
 }
 
 // Formulaires et pages publiés par lien (_grist_Shares). Le linkId est une clé d'accès public : on ne le garde pas.
@@ -171,6 +193,7 @@ export function buildFiche(input) {
     acl: part('acl', input.acl),
     shares: part('shares', input.shares),
     webhooks: input.webhooks ?? null,
+    attributeUsers: input.attributeUsers ?? null,
     missing,
     errors: input.errors || [],
   };

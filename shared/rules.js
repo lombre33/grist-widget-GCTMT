@@ -2,6 +2,8 @@
 // Même code dans la console (Node) et dans la probe (navigateur) : une alerte dit la même chose aux deux endroits.
 // Une alerte = { rule, severity, params } ; les textes sont dans shared/rules-i18n.js (français et anglais).
 
+import { probeUrl } from './fiche.js';
+
 export const SEVERITIES = Object.freeze(['critical', 'warn', 'info']);
 
 export const RULE_IDS = Object.freeze([
@@ -14,6 +16,7 @@ export const RULE_IDS = Object.freeze([
   'single-owner',
   'published-form',
   'inactive',
+  'probe-removed',
   'partial-collect',
 ]);
 
@@ -42,6 +45,7 @@ export const DEFAULT_POLICY = Object.freeze({
     'single-owner': { enabled: true, severity: 'info' },
     'published-form': { enabled: true, severity: 'info' },
     'inactive': { enabled: true, severity: 'info' },
+    'probe-removed': { enabled: true, severity: 'warn' },
     'partial-collect': { enabled: true, severity: 'info' },
   },
 });
@@ -116,6 +120,18 @@ export function evaluate(fiche, policyIn, now = Date.now()) {
     if (owners === 1 && on('single-owner')) push('single-owner', { email: access.users.find(u => u.role === 'owners').email });
   }
 
+  // Les personnes que les règles d'accès désignent (table d'appairage lue par la probe) : mêmes critères que les invités.
+  if (on('external-guest') && policy.internalEmailDomains?.length) {
+    const dsi = (policy.dsiAccountEmail || '').toLowerCase();
+    const known = new Set((fiche.access?.users || []).map(u => u.email));
+    for (const source of fiche.attributeUsers || []) {
+      for (const email of source.emails || []) {
+        if (email === dsi || known.has(email)) continue;
+        if (!emailIsInternal(email, policy.internalEmailDomains)) push('external-guest', { email, role: 'rule' });
+      }
+    }
+  }
+
   const published = (fiche.shares || []).filter(s => s.published);
   if (published.length && on('published-form')) push('published-form', { count: published.length });
 
@@ -124,12 +140,31 @@ export function evaluate(fiche, policyIn, now = Date.now()) {
     if (days > policy.maxInactiveDays) push('inactive', { days });
   }
 
+  if (on('probe-removed')) {
+    const probe = probeStatus(fiche);
+    if (probe.state === 'removed') push('probe-removed', { date: probe.seenAt });
+  }
+
   // La liste des personnes est illisible pour le compte d'inventaire par construction (voir docs/decisions.md) : la fiche le dit, ce n'est pas une alerte.
   const unread = (fiche.missing || []).filter(k => k !== 'access');
   if (unread.length && on('partial-collect')) push('partial-collect', { parts: unread.join(', ') });
 
   const order = s => SEVERITIES.indexOf(s);
   return alerts.sort((a, b) => order(a.severity) - order(b.severity));
+}
+
+// La probe d'un document : « present » (son widget est dans le document, ou seule sa fiche existe), « removed » (elle a déposé une fiche, puis la console a vu le document SANS son widget),
+// « never » (aucune probe vue), « unknown » (pas de liste de widgets lisible). La console ne conclut « retirée » que si sa collecte est plus récente que le dernier dépôt de la probe :
+// une probe posée après la collecte n'est pas encore dans la liste des widgets.
+export function probeStatus(fiche) {
+  const seen = fiche.probe?.collectedAt || (fiche.source === 'probe' ? fiche.collectedAt : null);
+  const widgets = fiche.source === 'probe' ? null : fiche.widgets;
+  const hasWidget = Array.isArray(widgets) && widgets.some(w => w.probe || (w.url && probeUrl(w.url)));
+  if (hasWidget) return { state: 'present', seenAt: seen };
+  if (!seen) return { state: Array.isArray(widgets) ? 'never' : 'unknown', seenAt: null };
+  if (!Array.isArray(widgets)) return { state: 'present', seenAt: seen };
+  const consoleAfter = fiche.collectedAt && Date.parse(fiche.collectedAt) > Date.parse(seen);
+  return { state: consoleAfter ? 'removed' : 'present', seenAt: seen };
 }
 
 export function countBySeverity(alerts) {

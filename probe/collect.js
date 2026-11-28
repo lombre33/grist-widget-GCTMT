@@ -1,6 +1,6 @@
 // La collecte de la probe : lit les tables de métadonnées par grist-plugin-api et les routes REST du document avec le jeton du widget.
 // `grist` est injecté (le vrai objet en production, un faux dans les essais). Aucune table de données n'est lue.
-import { buildFiche, columnsToRecords, widgetsFromSections, accessFromDocAccess, aclFromTables, sharesFromTable } from '../shared/fiche.js';
+import { emailsFromColumn, buildFiche, columnsToRecords, widgetsFromSections, accessFromDocAccess, aclFromTables, sharesFromTable } from '../shared/fiche.js';
 
 export const PROBE_VERSION = '0.5.0';
 
@@ -49,9 +49,10 @@ export function parseAccessImport(text, now = new Date()) {
   return { ...accessFromDocAccess(body), via: 'import', importedAt: now.toISOString() };
 }
 
-export async function collect({ grist, fetchFn = fetch, now = () => new Date(), imported = null, trySession = true }) {
+export async function collect({ grist, fetchFn = fetch, now = () => new Date(), imported = null, trySession = true, readAttributes = true }) {
   const errors = [];
   const table = name => grist.docApi.fetchTable(name).then(columnsToRecords);
+  const table0 = name => grist.docApi.fetchTable(name);
   const token = await attempt(errors, 'token', () => grist.docApi.getAccessToken({ readOnly: false }));
   const base = token?.baseUrl || null;
   const docId = docIdFromToken(token?.token) || docIdFromBase(base);
@@ -83,6 +84,19 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date(), 
 
   if (!access && imported?.users) access = imported;
 
+  // La table d'appairage des règles (attributs utilisateur) : seule la colonne d'adresses est gardée, jamais les autres colonnes.
+  let attributeUsers = null;
+  if (readAttributes) {
+    const defs = (resources && rules ? aclFromTables(resources, rules).attributes : []) || [];
+    attributeUsers = [];
+    for (const def of defs) {
+      const columns = await attempt([], 'attributes', () => table0(def.tableId));
+      const emails = columns ? emailsFromColumn(columns, def.lookupColId) : [];
+      attributeUsers.push({ name: def.name, table: def.tableId, column: def.lookupColId, emails, readAt: now().toISOString() });
+    }
+    if (!attributeUsers.length) attributeUsers = null;
+  }
+
   const columnCount = new Map();
   for (const c of columns || []) if (!String(c.colId).startsWith('gristHelper_')) columnCount.set(c.parentId, (columnCount.get(c.parentId) || 0) + 1);
   const tables = gristTables ? gristTables.map(t => ({ tableId: t.tableId, columns: columnCount.get(t.id) ?? null })) : null;
@@ -98,6 +112,7 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date(), 
     acl: resources && rules ? aclFromTables(resources, rules) : null,
     shares: shares ? sharesFromTable(shares) : null,
     lastAction: states?.states?.[0] ? { n: states.states[0].n, h: states.states[0].h } : null,
+    attributeUsers,
     webhooks: webhooks ? (Array.isArray(webhooks.webhooks) ? webhooks.webhooks : []).map(w => ({ url: w.fields?.url || '', table: w.fields?.tableId || '', enabled: w.fields?.enabled !== false })) : null,
     collectedAt: now().toISOString(),
     collectedBy: 'probe',

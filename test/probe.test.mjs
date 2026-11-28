@@ -166,3 +166,33 @@ test('personnes : import manuel, erreurs lisibles', () => {
   assert.throws(() => parseAccessImport('{"a":1}'), /format/);
   assert.throws(() => parseAccessImport('{"personal":true,"users":[]}'), /partial/);
 });
+
+test('table d’appairage des règles : seule la colonne d’adresses est gardée, les autres colonnes ne sortent pas', async () => {
+  const attr = JSON.stringify({ name: 'Equipe', tableId: 'Equipes', lookupColId: 'Email', charId: 'Email' });
+  const withAttr = { ...meta,
+    _grist_ACLResources: { id: [5], tableId: ['*SPECIAL'], colIds: ['UserAttributes'] },
+    _grist_ACLRules: { id: [9], resource: [5], aclFormula: [''], permissionsText: [''], rulePos: [1], memo: [''], userAttributes: [attr] },
+    Equipes: { id: [1, 2, 3, 4], Email: ['Julie@RH.gouv.fr', 'julie@rh.gouv.fr', 'ext@gmail.com', 'pas un mail'], Equipe: ['RH', 'RH', 'X', 'Y'], Secret: ['s1', 's2', 's3', 's4'] } };
+  const read = [];
+  const grist = fakeGrist(withAttr); const orig = grist.docApi.fetchTable;
+  grist.docApi.fetchTable = async n => { read.push(n); return orig(n); };
+  const { fiche } = await collect({ grist, fetchFn: fakeFetch({ owner: true }) });
+  assert.deepEqual(read.filter(n => !n.startsWith('_grist_')), ['Equipes'], 'seule la table d’appairage est lue');
+  assert.deepEqual(fiche.attributeUsers.map(a => [a.table, a.column, a.emails]), [['Equipes', 'Email', ['julie@rh.gouv.fr', 'ext@gmail.com']]]);
+  assert.ok(!JSON.stringify(fiche).includes('Secret') && !JSON.stringify(fiche).includes('s1'), 'les autres colonnes ne sont pas dans la fiche');
+  // désactivable par la personne
+  read.length = 0;
+  const off = await collect({ grist, fetchFn: fakeFetch({ owner: true }), readAttributes: false });
+  assert.equal(off.fiche.attributeUsers, null);
+  assert.ok(!read.includes('Equipes'));
+  // sans règle d'attribut : rien n'est lu
+  const none = await collect({ grist: fakeGrist(meta), fetchFn: fakeFetch({ owner: true }) });
+  assert.equal(none.fiche.attributeUsers, null);
+});
+
+test('table d’appairage : une adresse externe désignée par une règle donne l’alerte « invité externe »', async () => {
+  const { evaluate, mergePolicy } = await import('../shared/rules.js');
+  const fiche = { docId: 'd', widgets: [], access: { users: [{ email: 'julie@rh.gouv.fr', role: 'owners' }], publicRole: null }, attributeUsers: [{ table: 'Equipes', column: 'Email', emails: ['julie@rh.gouv.fr', 'ext@gmail.com', 'int@rh.gouv.fr'] }] };
+  const alerts = evaluate(fiche, mergePolicy({ internalEmailDomains: ['.gouv.fr'] })).filter(a => a.rule === 'external-guest');
+  assert.deepEqual(alerts.map(a => [a.params.email, a.params.role]), [['ext@gmail.com', 'rule']]);
+});

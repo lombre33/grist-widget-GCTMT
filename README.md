@@ -37,7 +37,7 @@ npm run demo            # console de démonstration : http://localhost:8787
 
 - Maquette (écrans cibles, V2 compris) : <http://localhost:8787/maquette/index.html>
 - Console dans Grist : publiez le dépôt sur GitHub Pages, puis suivez le [guide](docs/guide-mise-en-oeuvre.md). L'adresse du widget est `…/console/public/widget.html`, celle de la probe `…/probe/index.html`.
-- Tests : `npm test` (sans dépendance) ; `npm run test:ui` rejoue la console et la probe dans Chromium contre un faux Grist (demande Playwright et `npm run demo` lancé) ; `npm run test:real` joue le scénario complet dans un **vrai Grist** (Docker) et `npm run test:acl` vérifie avec deux utilisateurs que le compte d'inventaire ne lit aucune donnée : voir `docs/tests.md`.
+- Tests : `npm test` (sans dépendance) ; `npm run test:ui` rejoue la console et la probe dans Chromium contre un faux Grist (demande Playwright et `npm run demo` lancé) ; `npm run test:real` joue le scénario complet dans un **vrai Grist** (Docker) et `npm run collect` lance la collecte hors navigateur (voir le guide) ; `npm run test:acl` vérifie avec deux utilisateurs que le compte d'inventaire ne lit aucune donnée : voir `docs/tests.md`.
 
 ## Ce qui est dans le dépôt
 

@@ -108,3 +108,35 @@ test('createForm : sans table Fiches, une erreur claire', async () => {
   const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } } });
   await assert.rejects(b.createForm(), /Fiches/);
 });
+
+test('collecteur hors navigateur : même collecte, écrite dans le document de la DSI par l’API', async () => {
+  const { parseDocUrl, runCollector } = await import('../console/collector.mjs');
+  assert.deepEqual(parseDocUrl('https://g.example/o/dsi/doc/AbC123/p/2'), { api: 'https://g.example/o/dsi/api', docId: 'AbC123' });
+  assert.deepEqual(parseDocUrl('https://g.example/doc/AbC123'), { api: 'https://g.example/api', docId: 'AbC123' });
+  assert.throws(() => parseDocUrl('https://g.example/'), /doc/);
+
+  // Un faux serveur Grist : le document de la DSI (tables en mémoire) et l'instance à inventorier (jeu de démonstration).
+  const doc = makeFakeDoc();
+  const seen = [];
+  const fetchFn = async (url, init = {}) => {
+    seen.push(`${init.method || 'GET'} ${url.replace('https://g.example', '')}`);
+    const m = /\/api\/docs\/dsiDoc(\/tables\/([^/]+)\/records|\/apply)/.exec(url);
+    if (!m) throw new Error(`appel inattendu ${url}`);
+    assert.equal(init.headers.Authorization, 'Bearer cle-dsi');
+    if (m[1] === '/apply') { await doc.applyUserActions(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({ retValues: [] }) }; }
+    try {
+      const c = await doc.fetchTable(m[2]);
+      return { ok: true, status: 200, json: async () => ({ records: c.id.map((id, i) => ({ id, fields: Object.fromEntries(Object.keys(c).filter(k => k !== 'id').map(k => [k, c[k][i]])) })) }) };
+    } catch { return { ok: false, status: 404, json: async () => ({}) }; }
+  };
+  await assert.rejects(runCollector({ docUrl: 'https://g.example/o/dsi/doc/dsiDoc', key: 'cle-dsi', fetchFn, log() {} }), /pas préparé/);
+  const backend = createGristBackend({ grist: { docApi: { fetchTable: n => doc.fetchTable(n), applyUserActions: a => doc.applyUserActions(a) } } });
+  await backend.prepare();
+  await backend.saveSettings({ gristUrl: 'demo', apiKey: '' });
+  const logs = [];
+  const data = await runCollector({ docUrl: 'https://g.example/o/dsi/doc/dsiDoc', key: 'cle-dsi', fetchFn, log: m => logs.push(m) });
+  assert.equal(data.docs.length, 6);
+  assert.ok(logs.some(l => /Collecte terminée : 6 documents/.test(l)));
+  assert.ok(seen.every(s => s.includes('/api/docs/dsiDoc')), 'le collecteur n’appelle que le document de la DSI (la démo ne sort pas)');
+  await assert.rejects(runCollector({ docUrl: 'https://g.example/o/dsi/doc/dsiDoc', key: '', fetchFn, log() {} }), /DSI_DOC_KEY/);
+});

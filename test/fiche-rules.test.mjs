@@ -109,3 +109,27 @@ test('la probe : son adresse (clé du formulaire, politique) n’entre pas dans 
   assert.equal(w.probe, true);
   assert.ok(!JSON.stringify(w).includes('secret') && !w.url.includes('?'));
 });
+
+test('probe retirée : la probe a déposé une fiche, la collecte (plus récente) ne voit plus son widget', async () => {
+  const { probeStatus } = await import('../shared/rules.js');
+  const probeWidget = { title: 'Major Tom', probe: true, url: 'https://h.example/probe/index.html', access: 'full', host: 'h.example' };
+  const other = { title: 'Autre', url: 'https://h.example/autre', access: 'none', host: 'h.example' };
+  const base = { docId: 'd1', source: 'console+probe', collectedAt: '2026-11-28T12:00:00Z', probe: { collectedAt: '2026-11-20T09:00:00Z' } };
+  assert.equal(probeStatus({ ...base, widgets: [other] }).state, 'removed');
+  assert.equal(probeStatus({ ...base, widgets: [other, probeWidget] }).state, 'present');
+  // l'ancienne forme d'une fiche (adresse avec paramètres, sans l'indicateur) est reconnue
+  assert.equal(probeStatus({ ...base, widgets: [{ ...other, url: 'https://h.example/probe/index.html?share=k&grist=https%3A%2F%2Fg' }] }).state, 'present');
+  // la probe a été posée après la collecte : la liste des widgets de la console est plus ancienne, on ne conclut rien
+  assert.equal(probeStatus({ ...base, collectedAt: '2026-11-19T00:00:00Z', widgets: [other] }).state, 'present');
+  // pas de liste de widgets lisible, ou document jamais suivi par une probe
+  assert.equal(probeStatus({ ...base, widgets: null }).state, 'present');
+  assert.equal(probeStatus({ docId: 'd2', source: 'console', collectedAt: '2026-11-28T12:00:00Z', widgets: [other] }).state, 'never');
+  assert.equal(probeStatus({ docId: 'd3', source: 'probe', collectedAt: '2026-11-28T12:00:00Z', widgets: [other] }).state, 'present');
+
+  const alerts = evaluate({ ...base, widgets: [other], updatedAt: '2026-11-27T00:00:00Z' }, mergePolicy({}), new Date('2026-11-28T12:00:00Z'));
+  const a = alerts.find(x => x.rule === 'probe-removed');
+  assert.ok(a, 'alerte probe-removed');
+  assert.equal(a.severity, 'warn');
+  assert.equal(a.params.date, '2026-11-20T09:00:00Z');
+  assert.ok(!evaluate({ ...base, widgets: [other, probeWidget] }, mergePolicy({}), new Date('2026-11-28T12:00:00Z')).some(x => x.rule === 'probe-removed'));
+});

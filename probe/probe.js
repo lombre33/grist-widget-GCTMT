@@ -66,7 +66,7 @@ async function run() {
   try {
     if (!window.grist?.docApi) throw new Error(t('p.error.api'));
     S.persisted ??= await persist.read();
-    const { fiche, owner, snapshotAt, raw, base, accessError } = await collect({ grist: window.grist, imported: S.sessionAccess || S.persisted?.access || null, trySession: S.trySession !== false });
+    const { fiche, owner, snapshotAt, raw, base, accessError } = await collect({ grist: window.grist, imported: S.sessionAccess || S.persisted?.access || null, trySession: S.trySession !== false, readAttributes: !S.persisted?.noAttributes });
     // Un seul essai par chargement : un refus (autre site, cookie non envoyé) s'afficherait en erreur dans la console du navigateur à chaque actualisation.
     if (fiche.access?.via === 'session') S.sessionAccess = fiche.access;
     S.trySession = false; S.accessError = fiche.access?.via === 'session' ? null : accessError; S.base = base;
@@ -148,6 +148,12 @@ async function importAccess(text) {
     S.persisted ??= {}; S.persisted.access = access; S.dirty = true;
     await persist.write(S.persisted); S.dirty = false; S.silentNext = true;
   } catch (e) { S.importError = t(`p.people.err.${e.message}`) === `p.people.err.${e.message}` ? e.message : t(`p.people.err.${e.message}`); render(); return; }
+  await run();
+}
+
+async function toggleAttributes(on) {
+  S.persisted ??= {}; S.persisted.noAttributes = !on; S.dirty = true;
+  await persist.write(S.persisted); S.dirty = false; S.silentNext = true;
   await run();
 }
 
@@ -273,6 +279,16 @@ function renderSetup() {
       h('span', { class: 'p-mail' }, email, h('button', { class: 'btn btn-icon btn-sm btn-quiet', title: t('p.copy'), 'aria-label': t('p.copy'), on: { click: () => copyEmail(email) } }, icon(S.copied ? 'check' : 'copy', { size: 14 }))),
       S.copied ? h('span', { class: 'muted', role: 'status' }, t('p.copied')) : null,
       !invitedOk ? h('button', { class: 'btn', disabled: S.busy, on: { click: declareInvited } }, icon('check'), t('p.step2.declare')) : null) : null));
+
+  // La table d'appairage des règles d'accès : la probe en lit la colonne d'adresses, et seulement elle. Modifiable ici.
+  const attrs = S.fiche?.acl?.attributes || [];
+  if (attrs.length) {
+    const on = !S.persisted?.noAttributes;
+    out.push(h('section', { class: 'p-name' },
+      h('label', { class: 'p-switch' }, h('input', { type: 'checkbox', checked: on, disabled: S.busy, on: { change: e => toggleAttributes(e.target.checked) } }), ' ', t('p.attr.label')),
+      h('p', { class: 'help' }, t('p.attr.help', { tables: attrs.map(a => `${a.tableId} (${a.lookupColId})`).join(', ') })),
+      on && S.fiche.attributeUsers ? h('p', { class: 'help' }, S.fiche.attributeUsers.map(a => t('p.attr.read', { n: a.emails.length, table: a.table })).join(' ')) : null));
+  }
 
   // Les personnes : lues par la session de la personne si le navigateur l'envoie, sinon importées à la main.
   const access = S.fiche?.access;

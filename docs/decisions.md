@@ -40,6 +40,12 @@ Décision d'Antoine : la version DSI tourne sur un **Grist dédié**, pas sur un
 
 - Politique de sécurité des pages : `script-src` autorise `'unsafe-eval'` dans `widget.html` et `probe/index.html`, parce que `grist-plugin-api.js` (hébergé par Grist) appelle `eval`. Sans cela, `window.grist` n'existe pas (constaté au premier essai réel). `style-src` autorise aussi `'unsafe-inline'` (le script de Grist pose des styles en ligne). Seules ces deux pages ont l'exception, la page du serveur Node reste stricte. Piste : héberger une copie du script sans `eval`.
 
+## Après la V0.7 (28/11)
+
+- **Collecte du navigateur impossible depuis un autre site** : dans Grist (`trustOriginHandler`), une origine qui n'a pas le même domaine de base reçoit `Access-Control-Allow-Origin: *` sans `Authorization` ni cookie. Ni une clé de compte de service, ni la session du propriétaire ne passent depuis GitHub Pages. Parade : `console/collector.mjs` (même collecte, hors navigateur, écrit dans le document de la DSI par l'API), ou servir console et probe du même hôte que Grist. Les dépôts des probes par formulaire ne sont pas concernés.
+- **Probe retirée** : règle `probe-removed` (avertissement par défaut). Une probe qui a déposé une fiche, dont la collecte la plus récente ne voit plus le widget (collecte postérieure au dernier dépôt, pour ne pas conclure trop tôt). Elle demande la collecte de la console, d'où le collecteur ; sans lui, une probe retirée reste invisible.
+- **Table d'appairage** : les règles à attribut utilisateur (`_grist_ACLRules.userAttributes`, qui doit être sur la ressource par défaut) désignent une table ; la probe lit la colonne d'adresses de la lookup et la dépose dans la fiche (`attributeUsers`). Seule lecture de contenu, désactivable, annoncée dans la probe.
+
 ## V0.7 : la console côté DSI
 
 - La fiche d'un document est organisée en un résumé (quatre tuiles : personnes, accès public, widgets, dernière modification), des onglets (Résumé, Accès, Widgets, Règles et partages, Structure) et, pour chaque alerte, une ligne « À faire ». Les règles d'accès avancées reprennent l'écran de Grist : un bloc par ressource (colonnes, table, défaut, règles spéciales), la condition, et les droits Lire / Modifier / Créer / Supprimer / Structure en vert (autorisé) ou rouge (refusé).

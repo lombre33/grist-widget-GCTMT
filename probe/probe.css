@@ -39,3 +39,5 @@
 .p-import { margin-top: 8px; }
 .p-import summary { cursor: pointer; font-weight: 600; }
 .p-import textarea { width: 100%; margin-top: 6px; padding: 6px 8px; font: 12px/1.4 ui-monospace, monospace; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); }
+
+.p-switch { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }

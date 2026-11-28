@@ -3,7 +3,7 @@
 import { evaluate } from './rules.js';
 
 // Les champs qu'une probe a le droit de déposer : tout le reste est écarté, pour qu'aucune donnée ne passe par ce canal.
-export const PROBE_FIELDS = Object.freeze(['version', 'docId', 'name', 'collectedAt', 'collectedBy', 'tables', 'pages', 'widgets', 'access', 'acl', 'shares', 'webhooks', 'lastAction', 'lastActionAt', 'lastActionFirst', 'updatedAt', 'missing', 'errors', 'viewerRole', 'probeVersion']);
+export const PROBE_FIELDS = Object.freeze(['version', 'docId', 'name', 'collectedAt', 'collectedBy', 'tables', 'pages', 'widgets', 'access', 'acl', 'shares', 'webhooks', 'attributeUsers', 'lastAction', 'lastActionAt', 'lastActionFirst', 'updatedAt', 'missing', 'errors', 'viewerRole', 'probeVersion']);
 
 export function cleanProbeFiche(f) {
   if (!f || typeof f !== 'object' || typeof f.docId !== 'string' || !f.docId || f.docId.length > 64) throw Object.assign(new Error('fiche invalide'), { status: 400 });
@@ -17,7 +17,7 @@ export function mergedFiche(entry) {
   if (!c) return p ? { ...p, source: 'probe' } : null;
   if (!p) return { ...c, source: 'console' };
   const out = { ...c, source: 'console+probe' };
-  for (const key of ['widgets', 'access', 'acl', 'shares', 'tables', 'pages']) if (out[key] == null && p[key] != null) out[key] = p[key];
+  for (const key of ['widgets', 'access', 'acl', 'shares', 'tables', 'pages', 'attributeUsers']) if (out[key] == null && p[key] != null) out[key] = p[key];
   out.probe = { collectedAt: p.collectedAt, lastAction: p.lastAction, lastActionAt: p.lastActionAt || null, collectedBy: p.collectedBy };
   out.lastActionAt = p.lastActionAt || null;
   if (out.missing?.length) out.missing = out.missing.filter(k => out[k] == null);
