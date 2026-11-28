@@ -90,7 +90,8 @@ async function run() {
       } catch { S.policy = null; }
     }
     const policy = mergePolicy(S.policy || {});
-    S.alerts = evaluate(fiche, policy);
+    // La liste des personnes ne se lit pas depuis un widget : la note « p.noPeople » le dit, ce n'est pas une alerte de collecte partielle.
+    S.alerts = evaluate({ ...fiche, missing: (fiche.missing || []).filter(k => k !== 'access') }, policy);
     if (S.cfg.mode === 'console' ? S.policy : S.cfg.mode === 'grist') await send();
   } catch (e) {
     S.error = e.message || String(e);

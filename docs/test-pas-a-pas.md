@@ -38,13 +38,15 @@ Si la probe affiche **« Envoi impossible : HTTP … »** dans l'onglet Installa
 3. Étape 2 : copiez l'adresse du compte, **Partager**, invitez-la en **Lecteur** (utilisez une adresse de test que vous contrôlez). Revenez dans la probe, cliquez sur « J'ai invité le compte » : l'étape passe en vert et le bandeau devient « Inventaire actif » (la probe ne lit pas la liste des personnes, c'est une déclaration).
 4. Connectez-vous avec le compte invité (ou « Voir en tant que » dans les règles d'accès) : les tables doivent apparaître **vides**, avec leurs colonnes.
 
+Les règles sont posées sur tout le document et sur chaque table qui a déjà ses propres règles. Si vous modifiez ensuite les règles d'accès (nouvelle règle de table), la probe signale que l'inventaire n'est plus complet : relancez « Activer l'inventaire ».
+
 Si « Activer l'inventaire » affiche une erreur, copiez-la : elle vient de Grist et dit quel est le format attendu.
 
 ## 5. La collecte par l'API (optionnel, 10 minutes)
 
 1. Dans l'instance de B, créez un compte de service et sa clé (depuis un compte DSI), invitez-le en Lecteur dans B si ce n'est pas fait.
 2. Dans A, vue « Probes », « Réglages » : adresse de l'instance de B et clé. Enregistrez.
-3. « Lancer la collecte » : B doit sortir avec la source « Compte de service et probe ». Une erreur réseau sans code veut dire que l'instance refuse l'appel du navigateur (CORS) : dites-le-moi, je bascule sur la variante serveur.
+3. « Lancer la collecte » : B doit sortir avec la source « Compte de service et probe ». Avant de lancer la collecte, cliquez sur **« Tester la connexion »** (vue Probes, à côté de la clé) : le message dit si l'adresse est injoignable (adresse, certificat ou CORS), si la clé est refusée, ou si la connexion est établie. Un message « n'a pas pu joindre » veut dire que le navigateur n'atteint pas l'instance : recopiez-le-moi, je bascule sur la variante serveur si c'est le CORS.
 4. Dans B, retirez ou modifiez le widget existant, relancez la collecte : la fiche suit.
 
 ## 6. À me renvoyer

@@ -26,6 +26,17 @@ Prérequis : Docker, Playwright (`npm i -D playwright`, navigateur Chromium) et 
 
 Le scénario : connexion et clé API, document de la DSI avec la console (tables, formulaire créé et publié, lien copié comme le fait la personne), document existant avec un autre widget et la probe, alertes, dépôt de la fiche, « Activer l'inventaire » (règles lues dans `_grist_ACLRules`), collecte par l'API depuis le navigateur, et aucune erreur dans la console du navigateur.
 
+## L'essai des règles (deux utilisateurs)
+
+`npm run test:acl` vérifie que le compte d'inventaire, invité en lecteur, ne lit aucune donnée. Il faut deux utilisateurs : un second Grist lancé avec l'authentification par en-tête (le proxy d'authentification de l'essai) :
+
+```
+docker run -d --name grist-fa -p 8485:8484 -e GRIST_SANDBOX_FLAVOR=unsandboxed -e GRIST_ADMIN_EMAIL=owner@test.gouv.fr -e GRIST_IN_SERVICE=true \
+  -e APP_HOME_URL=http://localhost:8485 -e GRIST_FORWARD_AUTH_HEADER=X-Forwarded-User -e GRIST_FORCE_LOGIN=true gristlabs/grist:latest
+```
+
+Il joue les actions de la probe sur un document contenant une ligne confidentielle, invite le compte en lecteur et un collègue en éditeur, puis essaie toutes les routes qui pourraient livrer la donnée (`records`, `data`, `sql`, `download`, `download/csv`, `download/xlsx`). Grist garde les droits en mémoire 5 secondes : après un changement de rôle, attendre avant de mesurer.
+
 ## Constats de l'essai réel
 
 - Le script `grist-plugin-api.js` appelle `eval` et pose des styles en ligne : les deux pages de widget autorisent `'unsafe-eval'` et `'unsafe-inline'` (styles).
@@ -34,6 +45,10 @@ Le scénario : connexion et clé API, document de la DSI avec la console (tables
 - L'adresse de l'API est `…/o/<org>/api/docs/<id court>` : l'identifiant complet du document est dans le jeton, pas dans l'adresse.
 - Le lien d'un formulaire contient une clé tirée par le serveur ; seul « Partager » la montre. Dépôt : `POST {instance}/o/{org}/api/s/{clé}/tables/Fiches/records`.
 
+- **Règles du compte, vérifiées avec un second utilisateur** : le lecteur aveuglé ne lit aucune ligne (records, data, sql, download, csv, xlsx) mais lit la structure (`tables`, `columns`, `_grist_*`, règles d'accès) ; un autre éditeur voit toujours ses données.
+- **Fuite trouvée et corrigée** : dans un document qui a déjà une règle propre à une table (par exemple « tout le monde peut lire »), cette règle passe avant la règle par défaut `*:*` et le lecteur lisait la table. La probe pose donc la règle sur la ressource par défaut **et** sur chaque table ou colonne qui porte déjà une règle.
+- **Compte lecteur et liste des accès** : `GET /access` ne rend au lecteur que lui-même (`personal: true`), et `public` n'est pas fiable. Un compte propriétaire lit les personnes mais **contourne les règles** (`/sql` et `/download` livrent la donnée) : il n'est pas aveugle. Les personnes et l'accès public ne se lisent donc pas par le compte d'inventaire.
+
 ## Pas couvert
 
-Un second utilisateur (le compte invité en lecteur ne voit-il bien que les colonnes ?), une instance au CORS fermé, un Grist hébergé. Ce sont les étapes 4.4 et 5 du pas à pas.
+Une instance au CORS fermé, un Grist hébergé ou de version différente (celui de la DINUM). Le bouton « Tester la connexion » de la console dit lequel de ces cas bloque.

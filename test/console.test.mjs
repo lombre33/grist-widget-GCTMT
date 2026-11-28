@@ -55,3 +55,31 @@ test('serveur : le jeton de la console protège l’interface quand il est défi
     assert.equal(ok.status, 200);
   } finally { child.kill(); }
 });
+
+test('adresse de l’instance : tapée à la main, avec ou sans https, avec /api ou « / » de trop', async () => {
+  const { normalizeBaseUrl } = await import('../console/collect.mjs');
+  assert.equal(normalizeBaseUrl('grist.exemple.fr'), 'https://grist.exemple.fr');
+  assert.equal(normalizeBaseUrl(' https://grist.exemple.fr/api/ '), 'https://grist.exemple.fr');
+  assert.equal(normalizeBaseUrl('http://localhost:8484/o/docs'), 'http://localhost:8484/o/docs');
+});
+
+test('connexion : réseau, clé refusée, erreur HTTP, ok', async () => {
+  const { makeApiFetch, diagnoseConnection } = await import('../console/collect.mjs');
+  const run = fetchFn => diagnoseConnection(makeApiFetch({ baseUrl: 'grist.exemple.fr', apiKey: 'k', fetchFn }));
+  assert.deepEqual(await run(async () => { throw new TypeError('NetworkError when attempting to fetch resource.'); }), { kind: 'network', url: 'https://grist.exemple.fr' });
+  assert.deepEqual(await run(async () => ({ ok: false, status: 401, text: async () => '' })), { kind: 'auth', status: 401 });
+  assert.deepEqual(await run(async () => ({ ok: false, status: 404, text: async () => '' })), { kind: 'http', status: 404 });
+  assert.deepEqual(await run(async () => ({ ok: true, json: async () => ({ email: 'a@x.fr' }) })), { kind: 'ok', who: 'a@x.fr' });
+});
+
+test('collecte : un compte lecteur ne voit que lui dans /access (personal) : la liste n’est pas prise pour celle du document', async () => {
+  const fetchJson = async path => {
+    if (path === '/api/orgs') return [{ id: 1, name: 'Org', domain: 'org' }];
+    if (path === '/api/orgs/1/workspaces') return [{ id: 2, name: 'Espace', docs: [{ id: 'docA', name: 'Doc A' }] }];
+    if (path.endsWith('/access')) return { public: false, personal: true, maxInheritedRole: 'owners', users: [{ email: 'inventaire@dsi.gouv.fr', access: 'viewers', parentAccess: null }] };
+    throw Object.assign(new Error('403'), { status: 403 });
+  };
+  const { docs } = await collectAll(fetchJson, { gristUrl: 'https://g.example', policy: DEFAULT_POLICY });
+  assert.equal(docs[0].access, null);
+  assert.ok(docs[0].missing.includes('access'));
+});

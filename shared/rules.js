@@ -124,7 +124,9 @@ export function evaluate(fiche, policyIn, now = Date.now()) {
     if (days > policy.maxInactiveDays) push('inactive', { days });
   }
 
-  if (fiche.missing?.length && on('partial-collect')) push('partial-collect', { parts: fiche.missing.join(', ') });
+  // La liste des personnes est illisible pour le compte d'inventaire par construction (voir docs/decisions.md) : la fiche le dit, ce n'est pas une alerte.
+  const unread = (fiche.missing || []).filter(k => k !== 'access');
+  if (unread.length && on('partial-collect')) push('partial-collect', { parts: unread.join(', ') });
 
   const order = s => SEVERITIES.indexOf(s);
   return alerts.sort((a, b) => order(a.severity) - order(b.severity));

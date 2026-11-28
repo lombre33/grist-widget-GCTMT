@@ -40,12 +40,32 @@ const probeUrl = await con.locator('.copy-row code').first().textContent();
 assert.match(probeUrl, /\/probe\/index\.html\?grist=https%3A%2F%2Fdsi\.example&share=CLEdeLaPage123&policy=/);
 console.log('console : tables créées, réglages enregistrés, adresse de la probe générée');
 
+// « Tester la connexion » dit ce qui bloque : adresse injoignable, clé refusée, ou connexion établie.
+await con.route('https://unreachable.example/**', r => r.abort());
+await con.route('https://refuse.example/**', r => r.fulfill({ status: 401, headers: { 'access-control-allow-origin': '*' }, body: '{}' }));
+await con.route('https://ok.example/**', r => r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"email":"inventaire@dsi.example"}' }));
+const tryUrl = async (url, expected) => {
+  await con.locator('#s-api').fill(url); await con.locator('#s-key').fill('cle');
+  await con.getByRole('button', { name: 'Tester la connexion' }).click();
+  await con.getByText(expected).waitFor({ timeout: 5000 });
+};
+await tryUrl('unreachable.example', /n’a pas pu joindre https:\/\/unreachable\.example/);
+await tryUrl('https://refuse.example/api/', /refuse la clé \(HTTP 401\)/);
+await tryUrl('https://ok.example', /Connexion établie \(inventaire@dsi\.example\)/);
+problems.length = 0;
+await con.locator('#s-api').fill('demo');
+console.log('console : « Tester la connexion » distingue adresse, clé et connexion');
+
 // 2. La collecte (démonstration) remplit le document.
 await con.locator('.btn-primary', { hasText: 'Lancer la collecte' }).click();
 await con.getByText('Suivi des marchés 2026').first().waitFor();
 await con.getByRole('button', { name: /Documents/ }).first().click();
 assert.equal(await con.locator('tr.row').count(), 6);
 console.log('console : 6 documents collectés dans le document Grist');
+await con.getByRole('button', { name: /Alertes/ }).first().click();
+await con.locator('.alert-row').first().waitFor();
+assert.ok(!(await con.locator('main, body').first().innerText()).includes('[object'), 'la vue Alertes ne montre pas d’objet brut');
+console.log('console : la vue Alertes liste les alertes');
 
 // 3. La probe dépose sa fiche dans le formulaire.
 const probe = await ctx.newPage(); watch(probe);

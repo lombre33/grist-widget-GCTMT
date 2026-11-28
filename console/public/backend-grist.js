@@ -3,7 +3,7 @@
 // `grist` est injecté (le vrai objet, ou un faux dans les essais).
 import { buildSnapshot, cleanProbeFiche } from '../../shared/snapshot.js';
 import { mergePolicy, DEFAULT_POLICY } from '../../shared/rules.js';
-import { collectAll, makeApiFetch } from '../collect.mjs';
+import { collectAll, makeApiFetch, diagnoseConnection } from '../collect.mjs';
 import { makeDemoFetch } from '../demo.mjs';
 
 // Les tables du document. Tout est du texte : la fiche est un JSON, lisible et corrigeable à la main.
@@ -122,6 +122,10 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       const row = (t.Alertes || []).find(r => r.Cle === key);
       if (row) await apply([['UpdateRecord', 'Alertes', row.id, { Ignoree: ignored ? '1' : '' }]]);
       return load();
+    },
+    // Essaie l'adresse et la clé saisies (pas encore enregistrées) et dit ce qui bloque.
+    async testConnection({ gristUrl, apiKey }) {
+      return diagnoseConnection(makeApiFetch({ baseUrl: gristUrl, apiKey, fetchFn }));
     },
     // Collecte par l'API depuis le navigateur : l'instance et la clé du compte de service sont dans « Réglages » (document privé de la DSI). « demo » : le jeu de démonstration.
     async collect(onChange) {

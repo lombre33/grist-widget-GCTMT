@@ -6,10 +6,25 @@ import {
 } from '../shared/fiche.js';
 import { evaluate, mergePolicy } from '../shared/rules.js';
 
+// L'adresse de l'instance telle qu'on la tape : avec ou sans https://, avec un « / » ou « /api » de trop.
+export function normalizeBaseUrl(input) {
+  let url = String(input || '').trim().replace(/\/+$/, '').replace(/\/api$/i, '');
+  if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
+  return url;
+}
+
 export function makeApiFetch({ baseUrl, apiKey, fetchFn = fetch }) {
-  const root = baseUrl.replace(/\/+$/, '');
+  const root = normalizeBaseUrl(baseUrl);
   return async function fetchJson(path) {
-    const res = await fetchFn(root + path, { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } });
+    let res;
+    try {
+      res = await fetchFn(root + path, { headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' } });
+    } catch (cause) {
+      // Le navigateur ne dit pas pourquoi (adresse fausse, certificat, filtrage, ou l'instance refuse les appels d'un autre site : CORS).
+      const err = new Error(`network ${root}`);
+      err.network = true; err.url = root; err.cause = cause;
+      throw err;
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       const err = new Error(`${res.status} ${path}`);
@@ -77,7 +92,8 @@ export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl }) {
     tables,
     pages: views ? views.map(v => v.name).filter(Boolean) : null,
     widgets: sections ? widgetsFromSections(sections, views || [], gristTables || []) : null,
-    access: accessBody ? accessFromDocAccess(accessBody) : null,
+    // Un compte lecteur (le compte d'inventaire) ne voit que lui-même dans la liste (`personal: true`, constaté) : ce n'est pas la liste du document, on ne s'en sert pas (sinon « aucun propriétaire »).
+    access: accessBody && !accessBody.personal ? accessFromDocAccess(accessBody) : null,
     acl: aclResources && aclRules ? aclFromTables(aclResources, aclRules) : null,
     shares: shares ? sharesFromTable(shares) : null,
     webhooks: webhooks ? (Array.isArray(webhooks.webhooks) ? webhooks.webhooks : []).map(w => ({ url: w.fields?.url || '', table: w.fields?.tableId || '', enabled: w.fields?.enabled !== false })) : null,
@@ -109,4 +125,16 @@ export async function collectAll(fetchJson, { gristUrl, policy, onProgress } = {
   const merged = mergePolicy(policy);
   const alerts = docs.flatMap(f => evaluate(f, merged));
   return { startedAt, collectedAt: new Date().toISOString(), docs, alerts };
+}
+
+// « Tester la connexion » : dit en une phrase ce qui bloque. kind : ok | network | auth | http.
+export async function diagnoseConnection(fetchJson) {
+  try {
+    const user = await fetchJson('/api/profile/user');
+    return { kind: 'ok', who: user?.email || user?.name || '' };
+  } catch (e) {
+    if (e.network) return { kind: 'network', url: e.url };
+    if (e.status === 401 || e.status === 403) return { kind: 'auth', status: e.status };
+    return { kind: 'http', status: e.status || 0 };
+  }
 }

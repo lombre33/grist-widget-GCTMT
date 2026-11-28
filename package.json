@@ -13,6 +13,7 @@
     "demo": "DEMO=1 node console/server.mjs",
     "test": "node --test test/*.test.mjs",
     "test:ui": "node test/ui-smoke.mjs && node test/ui-grist.mjs",
-    "test:real": "node test/real-grist.mjs"
+    "test:real": "node test/real-grist.mjs",
+    "test:acl": "node test/real-acl.mjs"
   }
 }

@@ -20,13 +20,28 @@ export function ruleFormulas(email) {
 
 const sameEmail = (formula, email) => (formula || '').toLowerCase().includes(quote(email));
 
+// Où poser la règle qui masque les lignes. Grist évalue les règles de colonne, puis celles de table, puis la règle par défaut (`*:*`) : une règle « tout autoriser » propre à une table
+// passerait avant la nôtre. Constaté sur un vrai Grist : un lecteur lisait la table malgré la règle par défaut. On pose donc la règle sur la ressource par défaut ET sur chaque ressource
+// (table ou colonne) qui porte déjà une règle.
+function hideTargets(resources, rules) {
+  const byId = new Map(resources.map(r => [r.id, r]));
+  const targets = new Map([['*\u0000*', { tableId: '*', colIds: '*' }]]);
+  for (const rule of rules) {
+    const res = byId.get(rule.resource);
+    if (!res || !res.tableId || res.tableId === '*SPECIAL') continue;
+    targets.set(`${res.tableId}\u0000${res.colIds}`, { tableId: res.tableId, colIds: res.colIds });
+  }
+  return [...targets.values()];
+}
+
 // État des règles pour ce compte : lesquelles existent déjà (reconnues à leur mémo et à l'adresse).
 export function blindRulesStatus(resources = [], rules = [], email) {
   if (!validAccountEmail(email)) return { hideRows: false, seeRules: false, complete: false };
   const byId = new Map(resources.map(r => [r.id, r]));
   const mine = rules.filter(r => r.memo === RULE_MARK && sameEmail(r.aclFormula, email));
   const found = pred => mine.some(r => pred(byId.get(r.resource) || {}, r));
-  const hideRows = found((res, r) => res.tableId === '*' && res.colIds === '*' && /^-/.test(r.permissionsText || ''));
+  const hides = target => found((res, r) => res.tableId === target.tableId && res.colIds === target.colIds && /^-/.test(r.permissionsText || ''));
+  const hideRows = hideTargets(resources, rules).every(hides);
   const seeRules = found((res, r) => res.tableId === '*SPECIAL' && res.colIds === 'AccessRules' && /^\+/.test(r.permissionsText || ''));
   return { hideRows, seeRules, complete: hideRows && seeRules };
 }
@@ -54,8 +69,15 @@ export function planBlindRules(resources = [], rules = [], email) {
     const resource = resourceFor(tableId, colIds);
     actions.push(['AddRecord', '_grist_ACLRules', null, { resource, aclFormula, permissionsText, rulePos: resource > 0 ? posBefore(resource) : 1, memo: RULE_MARK }]);
   };
-  // L'ordre compte : la règle qui masque les lignes d'abord.
-  if (!status.hideRows) add('*', '*', formulas.hideRows, '-R');
+  // L'ordre compte : les règles qui masquent les lignes d'abord (la ressource par défaut en premier, puis chaque table ou colonne qui a ses propres règles).
+  if (!status.hideRows) {
+    const byId = new Map(resources.map(r => [r.id, r]));
+    const mine = rules.filter(r => r.memo === RULE_MARK && sameEmail(r.aclFormula, email) && /^-/.test(r.permissionsText || ''));
+    for (const target of hideTargets(resources, rules)) {
+      const done = mine.some(r => { const res = byId.get(r.resource) || {}; return res.tableId === target.tableId && res.colIds === target.colIds; });
+      if (!done) add(target.tableId, target.colIds, formulas.hideRows, '-R');
+    }
+  }
   if (!status.seeRules) add('*SPECIAL', 'AccessRules', formulas.seeRules, '+R');
   return { actions, status };
 }

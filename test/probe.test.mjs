@@ -116,3 +116,16 @@ test('collect : sur Grist, usersForViewAs est refusé au jeton mais le propriét
   assert.equal(fiche.acl.rules.length, 0);
   assert.equal(snapshotAt, '2026-11-20T09:00:00.000Z');
 });
+
+test('planBlindRules : une règle propre à une table passe avant la règle par défaut, la nôtre doit donc aussi y être (constaté en réel : fuite sinon)', () => {
+  const resources = [...defaults.resources, { id: 7, tableId: 'Notes', colIds: '*' }, { id: 8, tableId: 'Notes', colIds: 'Titre' }, { id: 9, tableId: '*SPECIAL', colIds: 'FullCopies' }];
+  const rules = [...defaults.rules, { id: 20, resource: 7, aclFormula: 'True', permissionsText: '+R', rulePos: 3 }, { id: 21, resource: 8, aclFormula: 'True', permissionsText: '+R', rulePos: 2 }, { id: 22, resource: 9, aclFormula: 'True', permissionsText: '+R', rulePos: 4 }];
+  const { actions, status } = planBlindRules(resources, rules, EMAIL);
+  assert.equal(status.hideRows, false);
+  const hides = actions.filter(a => a[1] === '_grist_ACLRules' && a[3].permissionsText === '-R');
+  assert.deepEqual(hides.map(a => a[3].resource).sort(), [1, 7, 8], 'une règle sur la ressource par défaut, sur la table, sur la colonne');
+  assert.equal(hides.length, 3, 'défaut + table + colonne, rien sur *SPECIAL');
+  const onTable = hides.find(a => a[3].resource === 7)[3];
+  assert.ok(onTable.rulePos < 3, 'avant la règle existante de la table');
+  assert.ok(hides.find(a => a[3].resource === 8)[3].rulePos < 2, 'avant la règle existante de la colonne');
+});

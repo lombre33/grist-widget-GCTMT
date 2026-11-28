@@ -39,7 +39,7 @@ async function collect() {
   try {
     S.data = await backend.collect(d => { S.data = d; render(); }) || S.data;
   } catch (e) {
-    S.data = { ...S.data, error: e.message === 'config' ? t('top.needConfig') : e.message };
+    S.data = { ...S.data, error: e.message === 'config' ? t('top.needConfig') : e.network ? t('probes.set.test.network', { url: e.url }) : e.message };
   }
   S.busy = false; render();
 }
@@ -186,9 +186,9 @@ function renderAlerts(view) {
         h('option', { value: '' }, t('alerts.allRules')), rulesUsed.map(r => h('option', { value: r, selected: S.ruleFilter === r }, t(`rule.${r}.name`)))),
       h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: S.showIgnored, on: { change: e => { S.showIgnored = e.target.checked; renderView(); } } }), t('alerts.showIgnored')),
     ),
-    all.length === 0
-      ? h('div', { class: 'card empty' }, icon('check', { size: 28 }), t('alerts.empty'))
-      : SEVERITIES.map(sev => {
+    ...(all.length === 0
+      ? [h('div', { class: 'card empty' }, icon('check', { size: 28 }), t('alerts.empty'))]
+      : SEVERITIES.flatMap(sev => {
         const list = all.filter(a => a.severity === sev);
         if (!list.length) return null;
         return h('section', {}, h('h2', { class: 'group-title' }, sevChip(sev), h('span', { class: 'muted num' }, String(list.length))),
@@ -202,7 +202,7 @@ function renderAlerts(view) {
                 h('button', { class: 'btn btn-sm btn-quiet', on: { click: () => ignore(a) } }, a.ignored ? t('alerts.restore') : t('alerts.ignore'))),
               h('span', { class: 'alert-text' }, alertText(t, a), ' ', h('span', { class: 'alert-meta' }, t('alerts.since', { date: fmtDate(a.firstSeen) }))));
           })));
-      }),
+      })),
   );
 }
 
@@ -331,6 +331,12 @@ function gristSetupSections(d) {
   const apiKey = h('input', { id: 's-key', type: 'password', spellcheck: 'false', autocomplete: 'off', value: st.apiKey || '' });
   const form = h('input', { id: 's-form', type: 'text', spellcheck: 'false', autocomplete: 'off', value: st.formLink || '' });
   const msg = h('span', { class: 'muted', role: 'status' }, S.settingsNote || '');
+  const test = async () => {
+    msg.textContent = '…';
+    const r = await backend.testConnection({ gristUrl: apiUrl.value, apiKey: apiKey.value.trim() });
+    S.settingsNote = r.kind === 'ok' ? t('probes.set.test.ok', { who: r.who ? ` (${r.who})` : '' }) : t(`probes.set.test.${r.kind}`, { url: r.url || '', status: r.status || 0 });
+    msg.textContent = S.settingsNote;
+  };
   const save = async () => {
     const parsed = form.value.trim() ? parseFormLink(form.value) : null;
     if (form.value.trim() && !parsed) { S.settingsNote = t('probes.set.formBad'); msg.textContent = S.settingsNote; return; }
@@ -341,7 +347,8 @@ function gristSetupSections(d) {
     h('div', { class: 'card fields' },
       h('div', { class: 'field' }, h('strong', {}, t('probes.set.apiTitle')), h('p', { class: 'help' }, t('probes.set.apiHelp'))),
       h('div', { class: 'field' }, h('label', { for: 's-api' }, t('probes.set.apiUrl')), apiUrl),
-      h('div', { class: 'field' }, h('label', { for: 's-key' }, t('probes.set.apiKey')), apiKey),
+      h('div', { class: 'field' }, h('label', { for: 's-key' }, t('probes.set.apiKey')), apiKey,
+        backend.testConnection ? h('div', {}, h('button', { class: 'btn', on: { click: test } }, icon('refresh', { size: 14 }), t('probes.set.test'))) : null),
       h('div', { class: 'field' }, h('strong', {}, t('probes.set.formTitle')), h('p', { class: 'help' }, t('probes.set.formHelp')), h('p', { class: 'help' }, t('probes.set.formAutoHelp')),
         h('div', {}, h('button', { class: 'btn', on: { click: autoForm } }, icon('wand'), t('probes.set.formAuto')))),
       h('div', { class: 'field' }, h('label', { for: 's-form' }, t('probes.set.formLink')), form,
