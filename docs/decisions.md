@@ -64,3 +64,7 @@ Décision d'Antoine : la version DSI tourne sur un **Grist dédié**, pas sur un
 - Plusieurs clés de comptes de service.
 - Mettre à jour l'étude (colonne « collecteur central avec clé API admin » de la matrice, ligne de fin des recommandations) pour refléter l'architecture API seule.
 - Intégration à GFS : voir `gfs-integration.md`.
+
+## Correctif : import de la liste des accès (28 nov. 2026)
+- Mise en page : le corps des étapes de la probe tombait dans la colonne de 28 px de la grille (texte écrasé, zone de collage minuscule). Le corps est maintenant dans un seul bloc (`.p-step-body`) ; un test de largeur garde la régression.
+- Import : le visionneur JSON de Firefox copie un arbre en texte avec Ctrl+A, pas du JSON. `parseAccessImport` lit aussi ce texte (champs `email`, `access`, `parentAccess`, `isMember` seulement) et le JSON entouré de texte parasite ; l'aide conseille l'onglet « Données brutes ».

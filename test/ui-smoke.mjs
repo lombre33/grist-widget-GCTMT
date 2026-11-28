@@ -30,9 +30,17 @@ console.log('probe : installation de bout en bout ok');
 // Les personnes : la session n'est pas acceptée (autre site), la personne colle la liste ouverte dans Grist.
 await page.locator('.p-tab').nth(1).click();
 await page.getByText('Lire les personnes ayant accès').waitFor();
+// Mise en page : le texte et la zone de collage prennent la largeur de l'étape (régression : colonne de 28 px).
+const widths = await page.evaluate(() => ({ area: document.querySelector('#p-import').getBoundingClientRect().width, help: document.querySelector('.p-import .help').getBoundingClientRect().width }));
+assert.ok(widths.area > 300 && widths.help > 300, `import trop étroit : ${JSON.stringify(widths)}`);
 await page.locator('#p-import').fill('pas du json');
 await page.getByRole('button', { name: 'Importer' }).click();
 await page.getByText('n’est pas la liste attendue').waitFor();
+// Texte copié depuis le visionneur JSON de Firefox (arbre) : lu aussi.
+await page.locator('#p-import').fill('maxInheritedRole:\t"owners"\nusers:\n0:\nid:\t5\nname:\t"Julie"\nemail:\t"julie@rh.gouv.fr"\naccess:\t"owners"\nisMember:\ttrue\n1:\nid:\t6\nname:\t"Stagiaire"\nemail:\t"stagiaire@gmail.com"\naccess:\t"viewers"\nisMember:\ttrue');
+await page.getByRole('button', { name: 'Importer' }).click();
+await page.getByText(/Liste importée le .* \(2 personnes\)/).waitFor();
+await page.locator('.p-import summary').click();
 await page.locator('#p-import').fill(JSON.stringify({ maxInheritedRole: 'owners', users: [
   { email: 'julie@rh.gouv.fr', name: 'Julie', access: 'owners', parentAccess: 'owners' },
   { email: 'stagiaire@gmail.com', name: 'Stagiaire', access: 'viewers', parentAccess: null },

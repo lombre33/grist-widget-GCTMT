@@ -196,3 +196,18 @@ test('table d’appairage : une adresse externe désignée par une règle donne 
   const alerts = evaluate(fiche, mergePolicy({ internalEmailDomains: ['.gouv.fr'] })).filter(a => a.rule === 'external-guest');
   assert.deepEqual(alerts.map(a => [a.params.email, a.params.role]), [['ext@gmail.com', 'rule']]);
 });
+
+test('import de la liste : texte copié depuis le visionneur JSON de Firefox (arbre, sans JSON)', () => {
+  const tree = [
+    'maxInheritedRole:\t"owners"', 'users:', '0:', 'id:\t5', 'name:\t"Antoine"', 'email:\t"antoine@exemple.fr"', 'access:\t"owners"', 'parentAccess:\t"owners"', 'isMember:\ttrue',
+    '1:', 'id:\t7', 'name:\t"Camille"', 'email:\t"camille@exemple.fr"', 'access:\tnull', 'parentAccess:\t"editors"', 'isMember:\ttrue',
+  ].join('\n');
+  const a = parseAccessImport(tree);
+  assert.equal(a.users.length, 2);
+  assert.equal(a.users[0].email, 'antoine@exemple.fr');
+  assert.equal(a.users[0].role, 'owners');
+  assert.equal(a.users[1].role, 'editors');
+  // JSON précédé d'une ligne parasite
+  assert.equal(parseAccessImport('Voici :\n' + JSON.stringify(ACCESS_BODY)).users.length, 2);
+  assert.throws(() => parseAccessImport('rien d’utile ici'), /json/);
+});

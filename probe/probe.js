@@ -245,7 +245,7 @@ function renderAlerts() {
 function step(n, titleKey, { done, locked }, ...body) {
   return h('section', { class: `p-step${done ? ' is-done' : ''}${locked ? ' is-locked' : ''}` },
     h('span', { class: 'p-num' }, done ? icon('check', { size: 14 }) : String(n)),
-    h('h2', {}, t(titleKey)), ...body);
+    h('div', { class: 'p-step-body' }, h('h2', {}, t(titleKey)), ...body));
 }
 
 async function copyEmail(email) {

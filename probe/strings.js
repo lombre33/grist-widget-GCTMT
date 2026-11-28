@@ -45,7 +45,7 @@ export const STRINGS = {
   'p.people.open': { fr: 'Ouvrir la liste des accès', en: 'Open the access list' },
   'p.people.retry': { fr: 'Réessayer la lecture', en: 'Retry reading' },
   'p.people.manual': { fr: 'Coller la liste', en: 'Paste the list' },
-  'p.people.manualHelp': { fr: 'Dans l’onglet qui s’ouvre, sélectionnez tout (Ctrl+A), copiez, et collez ci-dessous. Seuls les noms, adresses et rôles sont gardés.', en: 'In the tab that opens, select all (Ctrl+A), copy, and paste below. Only names, addresses and roles are kept.' },
+  'p.people.manualHelp': { fr: 'Dans l’onglet qui s’ouvre, sélectionnez tout (Ctrl+A), copiez, et collez ci-dessous (avec Firefox, l’onglet « Données brutes » donne le texte le plus propre). Seuls les noms, adresses et rôles sont gardés.', en: 'In the tab that opens, select all (Ctrl+A), copy, and paste below (with Firefox, the “Raw Data” tab gives the cleanest text). Only names, addresses and roles are kept.' },
   'p.people.import': { fr: 'Importer', en: 'Import' },
   'p.people.err.json': { fr: 'Ce texte n’est pas la liste attendue : copiez tout le contenu de l’onglet.', en: 'This text is not the expected list: copy the whole content of the tab.' },
   'p.people.err.format': { fr: 'Ce texte n’est pas une liste d’accès de Grist (il manque « users »).', en: 'This text is not a Grist access list (“users” is missing).' },

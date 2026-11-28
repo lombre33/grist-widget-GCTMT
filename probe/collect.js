@@ -41,9 +41,34 @@ export async function readAccessBySession(fetchFn, base) {
 }
 
 // Import manuel : la personne ouvre l'adresse de la liste des accès dans Grist (elle y est connectée) et colle le résultat. Rend l'objet access, ou lève une erreur lisible.
+// Le visionneur JSON de Firefox copie, avec Ctrl+A, un arbre en texte (« email  "a@b.fr" ») et non du JSON : on sait aussi lire ce texte, en ne gardant que les champs utiles.
+const USER_KEYS = ['id', 'name', 'email', 'access', 'parentAccess', 'isMember'];
+
+function bodyFromTreeText(text) {
+  const keys = [...USER_KEYS, 'maxInheritedRole', 'personal'];
+  const re = new RegExp(`(?:^|[\\s{,"])(${keys.join('|')})"?\\s*[:\\t ]\\s*(?:"((?:[^"\\\\\\n]|\\\\.)*)"|([^\\s,}\\]]+))`, 'g');
+  const users = []; let current = null; const top = {};
+  for (const m of text.matchAll(re)) {
+    const key = m[1]; const value = m[2] !== undefined ? m[2] : m[3];
+    if (key === 'maxInheritedRole') { top.maxInheritedRole = value; continue; }
+    if (key === 'personal') { top.personal = value === 'true'; continue; }
+    // Un champ déjà vu ouvre la personne suivante.
+    if (!current || key in current) { current = {}; users.push(current); }
+    current[key] = key === 'isMember' ? value === 'true' : value;
+  }
+  return users.some(u => u.email) ? { ...top, users: users.filter(u => u.email) } : null;
+}
+
 export function parseAccessImport(text, now = new Date()) {
-  let body;
-  try { body = JSON.parse(String(text || '').trim()); } catch (error) { throw new Error('json'); }
+  const raw = String(text || '').trim();
+  let body = null;
+  try { body = JSON.parse(raw); } catch (error) {
+    // Du texte autour du JSON (une ligne d'en-tête, un espace) : on garde de la première accolade à la dernière.
+    const from = raw.indexOf('{'); const to = raw.lastIndexOf('}');
+    if (from >= 0 && to > from) { try { body = JSON.parse(raw.slice(from, to + 1)); } catch (e) { body = null; } }
+    body ||= bodyFromTreeText(raw);
+    if (!body) throw new Error('json');
+  }
   if (!Array.isArray(body?.users)) throw new Error('format');
   if (body.personal) throw new Error('partial');
   return { ...accessFromDocAccess(body), via: 'import', importedAt: now.toISOString() };
