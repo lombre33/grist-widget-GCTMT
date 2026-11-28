@@ -43,7 +43,7 @@ Les probes lisent cette politique à chaque ouverture : un changement s'applique
 
 ### Héberger la probe
 
-La probe est un dossier statique (`probe/`, avec `shared/` et `kit/`). Publiez le dépôt sur GitHub Pages ou sur votre hébergement statique et notez l'adresse de `probe/index.html`. Le script `grist-plugin-api.js` vient de `https://docs.getgrist.com` : si votre instance interdit ce domaine, hébergez-en une copie et changez la balise `<script>` de `probe/index.html`.
+La probe est un dossier statique (`probe/`, avec `shared/` et `kit/`, tout est dans le dépôt). Publiez le dépôt sur GitHub Pages (Settings, Pages, branche `main`, dossier racine) ou sur votre hébergement statique : l'adresse est `https://<compte>.github.io/<dépôt>/probe/index.html`. Un dépôt privé n'a Pages que sur certaines offres GitHub, et la page n'est alors pas lisible par Grist : le dépôt doit être public, ou la probe copiée sur un hébergement accessible. Le script `grist-plugin-api.js` vient de `https://docs.getgrist.com` : si votre instance interdit ce domaine, hébergez-en une copie et changez la balise `<script>` de `probe/index.html`.
 
 L'adresse à donner aux agents :
 

@@ -26,7 +26,7 @@ Version : **0.5 (POC)**. Licence GPL v3, charte et kit de Grist Factory.
 ## Essayer en deux minutes
 
 ```sh
-git clone --recurse-submodules https://github.com/lombre33/grist-widget-GCTMT
+git clone https://github.com/lombre33/grist-widget-GCTMT
 cd grist-widget-GCTMT
 npm run demo            # console avec 6 documents fictifs : http://localhost:8787
 ```
@@ -58,7 +58,7 @@ Le guide pas à pas (compte de service, installation d'une probe, hébergement) 
 | `maquette/` | Les écrans cibles, en HTML statique, avec la V2 |
 | `test/` | Essais Node et essai navigateur contre un faux Grist |
 | `docs/` | Étude de l'étape 1, décisions, guide de mise en œuvre, notes d'intégration à GFS |
-| `kit/` | Kit commun de Grist Factory (sous-module) |
+| `kit/` | Copie partielle du kit commun de Grist Factory (voir `kit/LISEZMOI.md`) |
 
 ## Ce qui est testé, et ce qui ne l'est pas
 

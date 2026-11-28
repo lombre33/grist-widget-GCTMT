@@ -113,7 +113,7 @@ async function body(req) {
 }
 
 // La probe tourne dans une iframe d'une autre origine : CORS ouvert, sans cookie, le secret passe dans l'en-tête X-Probe-Secret.
-const probeCors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, X-Probe-Secret', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const probeCors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, X-Probe-Secret', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Private-Network': 'true' };
 
 function consoleAuthorized(req) { return !CONSOLE_TOKEN || req.headers.authorization === `Bearer ${CONSOLE_TOKEN}`; }
 
