@@ -68,6 +68,8 @@ Un éditeur qui ouvre la probe voit une collecte partielle : la liste des person
 
 Sur le Grist de la DINUM, rien ne s'obtient de l'hébergeur : seules **B, C et E** sont possibles, et toutes tournent hors de Grist. A et D ne valent que pour une autre instance.
 
+**Choix retenu à la DINUM (29/11/2026)** : la probe **et** le compte d'inventaire, dont les appels passent par le collecteur planifié (B). La probe continue donc de faire inviter le compte.
+
 | Option | Ce qu'elle ajoute | Où elle tourne | Ce qu'il faut |
 |---|---|---|---|
 | A. Collecte par formule (`REQUEST`) | les documents sans probe, relus à chaque ouverture de la console | dans Grist : une formule du document de la DSI appelle l'API depuis le serveur Grist | que l'hébergeur ait activé `REQUEST`. **Impossible à la DINUM** (coupée, constaté) ; pour une autre instance seulement |

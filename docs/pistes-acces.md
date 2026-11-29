@@ -140,4 +140,4 @@ Pistes refermées en passant : une clé API n'est acceptée que dans l'en-tête 
 
 1. Garder par défaut le chemin 100 % Grist : probe, formulaire, vérification anonyme. C'est ce que la 0.9 fait déjà ; le guide le présente maintenant en premier.
 2. `REQUEST` est coupée à la DINUM, et rien ne s'obtient de la DINUM : l'option A n'existe pas pour nous. Le fond de la collecte par formule est prêt et essayé (`console/public/formula-collect.js`, `node test/real-formula.mjs`, y compris dans un vrai widget et avec un éditeur qui tente de lire la clé)  ; il reste pour une autre instance, sans écran. À la DINUM, la seule façon d'utiliser le compte est le collecteur, hors Grist.
-3. Sans le collecteur, le compte d'inventaire ne sert à rien à la DINUM : la probe pourrait alors ne plus demander de l'inviter (question posée à Antoine).
+3. Sans le collecteur, le compte d'inventaire ne sert à rien à la DINUM. **Choix d'Antoine (29/11, 19:33)** : garder probe + appels API du compte, donc le collecteur planifié ; la probe continue de faire inviter le compte.
