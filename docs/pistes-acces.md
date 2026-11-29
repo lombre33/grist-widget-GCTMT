@@ -4,6 +4,8 @@
 >
 > Constats nouveaux pendant l'intégration : un document **privé** mis à la corbeille rend encore 403 à l'anonyme (seul un 404 dit « supprimé ») ; un **changement de règles** n'arrive pas comme un message au compte en écoute : Grist recharge le document (on le note sans auteur et on relit la fiche) ; les widgets proposés par le Grist de la DINUM sont servis depuis `betagouv.github.io`, `gristgouv.github.io` et `grist-plugin.opendatateam.fr`, aucun sous `numerique.gouv.fr` : la lecture des personnes par la session reste dépendante de la DINUM.
 
+> **Tout dans Grist par défaut** (consigne d'Antoine, 29/11/2026 18:43). Voir la section « Tout dans Grist » en fin de note : les automations de Grist ne remplacent pas le collecteur ; la formule `REQUEST()` le peut, si l'hébergeur l'a activée (coupée à la DINUM, constaté le 29/11).
+
 Exploration du 29/11/2026, en partant de [acces-constates.md](acces-constates.md). Contraintes gardées : compte de service **lecteur**, **aucune donnée lue**, consignes S1 à S9.
 
 Comment c'est vérifié :
@@ -83,3 +85,59 @@ Limites : la table d'appairage dit **qui les règles désignent**, pas **qui a a
 5. À demander à la DINUM, sans bloquer : un hébergement des pages sous `numerique.gouv.fr` (liste des personnes) ou, plus tard, le journal d'audit.
 
 Non testé en réel : un vrai compte sur le Grist de la DINUM (tout ce qui demande une connexion), les webhooks et les comptes natifs sur l'instance DINUM, la planification GitHub Actions vers la DINUM (filtrage éventuel des adresses de GitHub).
+
+## Tout dans Grist (29/11/2026, soir)
+
+Consigne : tout tourne dans Grist par défaut ; ce qui tourne à côté n'est qu'une option. Essai : `node test/explore-grist-natif.mjs` (deux Grist locaux, l'un sans `REQUEST`, l'autre avec `GRIST_ENABLE_REQUEST_FUNCTION=1`) et lecture du code de Grist 1.7.22.
+
+### Ce qui sortait encore de Grist en 0.9
+
+| Pièce | Pourquoi hors de Grist | Sans elle |
+|---|---|---|
+| Collecte avec la clé du compte (`npm run collect`, bouton de la console) | le navigateur ne peut pas envoyer la clé à un Grist d'un autre site (CORS) ; le bouton ne marche donc qu'avec l'option D | on ne voit que les documents où une probe est posée, au rythme de leurs ouvertures |
+| Écoute en direct (`npm run listen`) | il faut une connexion qui reste ouverte | pas d'auteur ni d'heure exacte des changements de structure |
+| Création du compte de service (`npm run service-account`) | — | rien : la DINUM a un écran pour cela |
+| Serveur Node (`npm start`) | variante historique | rien |
+
+Ce qui tourne déjà entièrement dans Grist : la console (widget), la probe (widget), le dépôt par formulaire publié, la vérification anonyme du public et des suppressions.
+
+### Les « automations » (déclencheurs) de Grist
+
+| Constat | Source |
+|---|---|
+| Une automation se déclenche quand une ligne d'une table est **ajoutée ou modifiée**, jamais à heure fixe | `Triggers.js`, `Triggers-ti.js` |
+| Deux actions existent : `webhook` (envoie les lignes, donc la donnée : déjà écarté, piste D) et `email` | idem |
+| L'action `email` est **acceptée** par l'API d'un Grist gratuit (200, testé) mais n'est **envoyée** que par Grist Cloud et l'édition complète | `ActiveDoc.js` : « Emails are currently only supported in Grist Cloud or in Enterprise installations » |
+
+Verdict : ❌ pour la collecte. Un usage reste possible plus tard, dans le seul document de la DSI : pousser une nouvelle alerte vers un salon de discussion par webhook (la ligne envoyée est une alerte de la DSI, pas une donnée d'agent), si l'hébergeur autorise le domaine (`ALLOWED_WEBHOOK_DOMAINS`).
+
+### La formule `REQUEST()`
+
+Une formule Grist peut faire un appel web : `REQUEST(url, params, headers)`. L'appel part **du serveur Grist**, pas du navigateur : le CORS ne s'applique pas. Essai, avec la clé du compte d'inventaire rangée dans une cellule du document de la DSI :
+
+| Appel par la formule | Résultat |
+|---|---|
+| `/api/docs/{id}` | 200, la fiche du document |
+| `/api/docs/{id}/tables/_grist_ACLRules/records` | 200, les règles |
+| `/api/docs/{id}/tables` | 200, les tables |
+| `/api/docs/{id}/access` | 200, les accès (le compte seulement, comme avant) |
+| `/api/docs/{id}/tables/Notes/records` | 200, **aucune ligne** (le compte reste aveuglé) |
+| Changer une cellule dont dépend la formule | la formule relit (sinon la réponse reste en cache) |
+| Grist sans le réglage | `#HTTPError`, détail « REQUEST is not enabled » |
+
+Essai de bout en bout (`node test/real-formula.mjs`) : la console installe la collecte par formule (tables `Requetes` et `CleInventaire`, règles, clé), la teste, collecte deux documents sans probe en 2 à 6 s, relit un document à la corbeille, et l'arrête. Un éditeur du document de la DSI ne lit pas la clé (table, téléchargement, historique, connexion ouverte), ne peut ni changer ni ajouter de formule, et la formule refuse `/api/profile/apikey`, un autre hôte et `sql`. **Faille trouvée et corrigée pendant l'essai** : la règle « structure réservée aux propriétaires » écrite sur `*SPECIAL:SchemaEdit` n'a aucun effet (l'éditeur réécrivait la formule pour lire la clé) ; elle doit être sur la ressource par défaut `*:*`. Un changement de règles fait recharger le widget : l'installation part donc en une seule écriture.
+
+Ce que ça permettrait : la collecte avec la clé **dans Grist**, à chaque ouverture de la console, sans programme. Le code de collecte ne change pas : il suffit de remplacer l'appel réseau par une ligne d'une table « Requêtes » dont la formule fait l'appel.
+
+Conditions et risques :
+- le réglage `GRIST_ENABLE_REQUEST_FUNCTION` chez l'hébergeur (coupé par défaut). **Coupé à la DINUM** : constaté par Antoine le 29/11/2026 à 19:08 avec `REQUEST("https://grist.numerique.gouv.fr/status").text` (« REQUEST is not enabled ») ;
+- la clé **vit dans le document de la DSI** : exception à S6. Parades : table lisible des seuls propriétaires ; structure (donc formules) modifiable par les seuls propriétaires ; la formule n'accepte que les routes de lecture de la collecte sur l'hôte de l'instance. Constaté : `GET /api/profile/apikey` avec la clé **rend la clé** ; sans cette liste blanche, un éditeur du document de la DSI pourrait la lire ;
+- pas de planification : la collecte a lieu quand quelqu'un ouvre la console (le collecteur hors Grist reste l'option pour « toutes les heures, même sans personne »).
+
+Pistes refermées en passant : une clé API n'est acceptée que dans l'en-tête `Authorization` (pas dans l'adresse ni dans un cookie), donc rien ne la fait passer depuis le navigateur ; la connexion WebSocket du navigateur n'accepte que le jeton du document courant ; aucune planification n'existe dans Grist, tout se passe à l'ouverture d'un document.
+
+### Recommandation
+
+1. Garder par défaut le chemin 100 % Grist : probe, formulaire, vérification anonyme. C'est ce que la 0.9 fait déjà ; le guide le présente maintenant en premier.
+2. `REQUEST` est coupée à la DINUM : la demander. Le fond de la collecte par formule est prêt et essayé (`console/public/formula-collect.js`, `node test/real-formula.mjs`, y compris dans un vrai widget et avec un éditeur qui tente de lire la clé) ; il ne manque que l'écran. En attendant, le collecteur reste l'option hors Grist.
+3. Sans A ni B, le compte d'inventaire ne sert à rien à la DINUM : la probe pourrait alors ne plus demander de l'inviter.

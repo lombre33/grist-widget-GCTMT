@@ -6,26 +6,27 @@ Le nom vient de « Grist Control to Major Tom » : la console de la DSI est **Gr
 
 Version : **0.9 (POC)**. Licence GPL v3, charte et kit de Grist Factory.
 
-## Le principe
+## Le principe : tout dans Grist
 
-La DSI a un **Grist dédié** (un document à elle). La console y vit comme un widget, ses données sont des tables de ce document, et il n'y a aucun serveur à héberger.
+La DSI a un **document Grist à elle**. La console y vit comme un widget, ses données sont des tables de ce document, et il n'y a **aucun serveur, aucun programme, aucune clé** à garder. Ce qui tourne hors de Grist n'est qu'une option, pour débloquer une information de plus.
 
 ```
  Document Grist de la DSI                          Documents des agents
  ┌───────────────────────────────┐                 ┌─────────────────────────────┐
- │ Widget Ground Control         │  API + clé du   │ Major Tom (probe, widget en │
- │  · tables : Fiches, Depots,   │◄─ compte de ────│  accès complet)             │
- │    Politique, Alertes, Regl. │   service       │  · crée les 2 règles du     │
- │  · collecte par l'API         │                 │    compte, aide à l'inviter │
- │  · règles de sécurité         │◄── formulaire ──│  · dépose sa fiche          │
- └───────────────────────────────┘    publié       │  · montre les alertes       │
-                                                   └─────────────────────────────┘
+ │ Widget Ground Control         │                 │ Major Tom (probe, widget en │
+ │  · tables : Fiches, Depots,   │◄── formulaire ──│  accès complet)             │
+ │    Politique, Alertes, Regl. │    publié       │  · lit la structure, les    │
+ │  · règles de sécurité         │                 │    widgets, les règles      │
+ │  · vérifie sans clé, toutes   │── sans clé ────►│  · dépose sa fiche          │
+ │    les 5 min : public ?       │   (anonyme)     │  · montre les alertes       │
+ │    supprimé ?                 │                 │                             │
+ └───────────────────────────────┘                 └─────────────────────────────┘
 ```
 
-- **Console = widget dans le Grist de la DSI.** Elle lit chaque document avec le compte de service de la DSI (invité en **lecteur**, avec deux règles avancées qui lui masquent toutes les lignes) : elle voit la structure, les accès, les widgets et les règles, jamais une donnée.
-- **La probe sert à installer et à montrer.** Elle crée les deux règles (propriétaire seulement), donne l'adresse à inviter dans « Partager », **dépose sa fiche dans un formulaire publié du Grist de la DSI** et affiche au propriétaire les alertes de son document.
+- **La probe fait la collecte.** Posée dans un document (accès complet), elle lit sa structure, ses widgets et leurs adresses, ses règles d'accès, ses partages et son niveau d'accès public, jamais les données, et **dépose sa fiche dans un formulaire publié du document de la DSI**. Elle montre au propriétaire les alertes de son document.
+- **La console vérifie seule.** Tant qu'elle est ouverte, elle demande toutes les 5 minutes, sans clé, comme un visiteur anonyme, si chaque document connu est public (en lecture ou en écriture) ou supprimé.
 - **Règles de sécurité** : la DSI règle les gravités, les hôtes de widgets de confiance et les domaines internes. La console et la probe évaluent les mêmes règles avec le même code (`shared/rules.js`). La probe reçoit la politique dans son adresse.
-- Il existe aussi une variante avec un petit serveur Node (`npm start`), utile pour essayer et pour une console hors de Grist. Les deux partagent la même interface.
+- **Options** (voir le [guide](docs/guide-mise-en-oeuvre.md), section 3) : un compte d'inventaire invité en lecteur et aveuglé par deux règles, pour voir aussi les documents sans probe. Dans Grist, par une formule `REQUEST()` si l'hébergeur l'a activée (coupée à la DINUM) ; sinon hors de Grist, par un collecteur planifié. Plus une écoute en direct et une console avec son propre serveur, toutes deux hors de Grist.
 
 ## Essayer en deux minutes
 
@@ -57,7 +58,7 @@ Testé en essais Node : le moteur de règles, la construction des fiches, la col
 
 **Testé dans un vrai Grist** (image Docker `gristlabs/grist`, vrai `grist-plugin-api.js`, `npm run test:real`) : chargement des deux widgets (politique de sécurité des pages), création des tables, création et publication du formulaire par le widget, dépôt de la fiche par la probe dans le Grist de la DSI (`POST /api/s/{clé}/tables/Depots/records`, l'écriture dans `Fiches` avec ce lien étant refusée), fiche sans aucune donnée, création des deux règles du compte (`rec.id > 0` accepté par Grist), collecte par l'API depuis le navigateur (CORS ouvert sur cette instance) et la probe listée dans la console.
 
-**Ce qui remonte tout seul (0.9, `npm run test:auto`)** : l'accès public (lecture ou écriture) et les suppressions vus sans clé par la console toutes les 5 minutes ; la table d'appairage et les adresses citées dans les règles, relues par le compte ; l'écoute en direct facultative (`npm run listen`) qui voit à la seconde qui change la structure ; le compte de service natif (`npm run service-account`). Voir [docs/pistes-acces.md](docs/pistes-acces.md).
+**Ce qui remonte tout seul (0.9, `npm run test:auto`)**. Dans Grist : l'accès public (lecture ou écriture) et les suppressions, vus sans clé par la console toutes les 5 minutes ; la fiche de chaque document à chaque ouverture de sa probe. En option, avec le compte d'inventaire : la table d'appairage et les adresses citées dans les règles relues par le compte, et l'écoute en direct hors Grist (`npm run listen`), qui voit à la seconde qui change la structure. La collecte par formule `REQUEST()` est prête côté fond et essayée dans un vrai widget (`node test/real-formula.mjs`), sans écran : `REQUEST` est coupée sur le Grist de la DINUM. Voir [docs/pistes-acces.md](docs/pistes-acces.md).
 
 **Testé avec deux utilisateurs** (`npm run test:acl`) : le compte invité en lecteur ne lit aucune donnée (records, sql, download, csv, xlsx) mais lit la structure ; un document qui a déjà des règles de table fuyait, c'est corrigé. **Les personnes** ne sont pas lisibles par ce compte (limite de Grist) : la probe les lit avec la session du propriétaire, ou la personne les importe (voir le guide).
 
@@ -67,7 +68,7 @@ Testé en essais Node : le moteur de règles, la construction des fiches, la col
 
 Les deux widgets demandent l'accès **complet** au document où ils sont posés.
 
-- **Console** : elle crée ses tables (`Fiches`, `Depots`, `Politique`, `Alertes`, `Reglages`), y écrit les fiches et vos réglages, crée et publie le formulaire de dépôt. Elle ne lit aucun autre document par ce widget : la collecte passe par l'API avec la clé du compte de service.
+- **Console** : elle crée ses tables (`Fiches`, `Depots`, `Politique`, `Alertes`, `Reglages`), y écrit les fiches et vos réglages, crée et publie le formulaire de dépôt. Elle ne lit aucun autre document par ce widget : seulement la fiche publique de chaque document (appel anonyme), et, en option, l'API avec la clé du compte d'inventaire.
 - **Probe** : elle lit la structure du document (tables `_grist_*` : pages, widgets, règles, partages), jamais les tables de données, sauf la colonne d'adresses d'une table d'appairage des règles (désactivable). Elle écrit les deux règles du compte d'inventaire (au clic d'un propriétaire) et ses propres options de widget (dernier numéro d'action vu, dernière fiche envoyée, nom saisi).
 
 ## Adresses que les widgets appellent
@@ -75,7 +76,7 @@ Les deux widgets demandent l'accès **complet** au document où ils sont posés.
 - `https://docs.getgrist.com/grist-plugin-api.js` · script · le script d'API des widgets de Grist · non
 - serveur Grist de la personne · connect · probe : la structure du document par son jeton (`/access`, `/webhooks`, `/states`, `/snapshots`) · non
 - Grist de la DSI · connect · probe : dépôt de la fiche dans le formulaire publié (`/api/s/{clé}/tables/Depots/records`) · oui, après un geste (premier « Envoyer maintenant »)
-- instance à inventorier · connect · console : collecte par l'API avec la clé du compte de service · non (aucune donnée lue)
+- instance à inventorier · connect · console : fiche publique de chaque document, sans clé ni cookie (public ? supprimé ?) ; en option, collecte par l'API avec la clé du compte d'inventaire · non (aucune donnée lue)
 
 Les pages ouvrent `connect-src 'self' https:` : l'hôte Grist de la personne et celui de la DSI ne sont pas connus d'avance. Limite : toute adresse `https` est alors joignable. Aucune bibliothèque externe n'est chargée.
 

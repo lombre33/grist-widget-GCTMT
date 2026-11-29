@@ -20,6 +20,7 @@
     "listen": "node console/listener.mjs",
     "service-account": "node console/service-account.mjs",
     "test:auto": "node test/real-auto.mjs",
-    "test:parcours": "node test/real-parcours.mjs"
+    "test:parcours": "node test/real-parcours.mjs",
+    "test:formula": "node test/real-formula.mjs"
   }
 }

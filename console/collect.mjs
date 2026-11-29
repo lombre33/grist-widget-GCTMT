@@ -219,7 +219,7 @@ export async function diagnoseConnection(fetchJson) {
     const user = await fetchJson('/api/profile/user');
     return { kind: 'ok', who: user?.email || user?.name || '' };
   } catch (e) {
-    if (e.network) return { kind: 'network', url: e.url };
+    if (e.network) return { kind: 'network', url: e.url, ...(e.formula ? { formula: e.formula, detail: e.detail || '' } : {}) };
     if (e.status === 401 || e.status === 403) return { kind: 'auth', status: e.status };
     return { kind: 'http', status: e.status || 0 };
   }
