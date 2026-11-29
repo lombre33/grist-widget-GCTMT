@@ -6,6 +6,7 @@ import { mergePolicy, DEFAULT_POLICY } from '../../shared/rules.js';
 import { goneStatus } from '../../shared/tracking.js';
 import { collectAll, collectDoc, makeApiFetch, makeAnonFetch, checkPublic, diagnoseConnection } from '../collect.mjs';
 import { makeDemoFetch } from '../demo.mjs';
+import { makeFormulaFetch, planFormulaSetup, REQ_TABLE, KEY_TABLE } from './formula-collect.js';
 
 // Les tables du document. Tout est du texte : la fiche est un JSON, lisible et corrigeable à la main.
 // Depots reçoit seule le formulaire public des probes : qui a son lien peut y ajouter des lignes, jamais dans Fiches,
@@ -25,7 +26,7 @@ const EVENTS_SHOWN = 400;
 
 const parse = (text, fallback = null) => { try { return JSON.parse(text); } catch { return fallback; } };
 
-export function createGristBackend({ grist, fetchFn = fetch }) {
+export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {} }) {
   const table = async name => {
     try {
       const c = await grist.docApi.fetchTable(name);
@@ -103,8 +104,17 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       probeCount: new Set(Object.keys(entries).filter(id => entries[id].probe)).size,
       setup: { missing }, settings, lastCollectInfo: lastInfo, loadedAt: new Date().toISOString(),
       listening: Boolean(events), lastPublicCheck: parse(settings.lastPublicCheck, null),
+      // Collecte par formule (option A) : { since, by } quand elle est installée. La clé n'est jamais relue ici.
+      formulaCollect: parse(settings.formulaCollect, null),
     };
   }
+
+  // La source des appels avec la clé : la clé saisie pour la session (appel direct, option D), sinon la formule du document (option A).
+  const keyedFetch = (s, apiKey) => {
+    if (apiKey) return makeApiFetch({ baseUrl: s.gristUrl, apiKey, fetchFn });
+    if (parse(s.formulaCollect, null)) return makeFormulaFetch({ docApi: grist.docApi, ...formulaOptions });
+    return null;
+  };
 
   // Les fiches « console » : une par document, avec la ligne où elle est rangée.
   async function consoleFiches() {
@@ -212,8 +222,8 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
     async collectOne(docId, { apiKey } = {}) {
       const { t, rows } = await consoleFiches();
       const s = settingsOf(t.Reglages);
-      if (!s.gristUrl || !apiKey) throw new Error('config');
-      const fetchJson = makeApiFetch({ baseUrl: s.gristUrl, apiKey, fetchFn });
+      const fetchJson = s.gristUrl ? keyedFetch(s, apiKey) : null;
+      if (!fetchJson) throw new Error('config');
       const anonFetch = makeAnonFetch({ baseUrl: s.gristUrl, fetchFn });
       const known = rows.find(x => x.fiche.docId === docId);
       const prefix = known?.fiche.orgDomain ? `/o/${encodeURIComponent(known.fiche.orgDomain)}` : '';
@@ -243,6 +253,43 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       if (!(await table(EVENTS_TABLE))) await apply([['AddTable', EVENTS_TABLE, EVENTS_COLUMNS.map(id => ({ id, type: 'Text' }))]]);
       await apply([['BulkAddRecord', EVENTS_TABLE, list.map(() => null), Object.fromEntries(EVENTS_COLUMNS.map(c => [c, list.map(e => String(e[c] ?? ''))]))]]);
     },
+    // Option A : installe la collecte par formule (tables Requetes et CleInventaire, règles d'accès, clé). Réservé aux propriétaires du document.
+    async enableFormulaCollect({ apiKey, by = '' } = {}) {
+      const t = await readAll();
+      const s = settingsOf(t.Reglages);
+      if (!s.gristUrl || s.gristUrl === 'demo') throw new Error('config');
+      const tables = ((await table('_grist_Tables')) || []).map(r => r.tableId);
+      const tableRef = ((await table('_grist_Tables')) || []).find(r => r.tableId === REQ_TABLE)?.id;
+      const columns = tableRef ? ((await table('_grist_Tables_column')) || []).filter(c => c.parentId === tableRef) : [];
+      const resources = (await table('_grist_ACLResources')) || [];
+      const rules = (await table('_grist_ACLRules')) || [];
+      const keyRows = tables.includes(KEY_TABLE) ? ((await table(KEY_TABLE)) || []).map(r => r.id) : [];
+      const actions = planFormulaSetup({ gristUrl: s.gristUrl, apiKey: apiKey || null, tables, columns, resources, rules, keyRows });
+      // Tout part en une fois : un changement de règles fait recharger le document (et le widget) par Grist, une deuxième écriture serait perdue.
+      const flag = JSON.stringify({ since: new Date().toISOString(), by });
+      const row = (t.Reglages || []).find(r => r.Cle === 'formulaCollect');
+      actions.push(...(row ? [['UpdateRecord', 'Reglages', row.id, { Valeur: flag }]] : bulkAdd('Reglages', [{ Cle: 'formulaCollect', Valeur: flag }])));
+      await apply(actions);
+      return load();
+    },
+    // Retire la clé du document et arrête la collecte par formule (les tables restent, vides).
+    async disableFormulaCollect() {
+      const t = await readAll();
+      const keyRows = ((await table(KEY_TABLE)) || []).map(r => r.id);
+      const reqRows = ((await table(REQ_TABLE)) || []).map(r => r.id);
+      const actions = [];
+      if (keyRows.length) actions.push(['BulkRemoveRecord', KEY_TABLE, keyRows]);
+      if (reqRows.length) actions.push(['BulkRemoveRecord', REQ_TABLE, reqRows]);
+      const flag = (t.Reglages || []).filter(r => r.Cle === 'formulaCollect').map(r => r.id);
+      if (flag.length) actions.push(['BulkRemoveRecord', 'Reglages', flag]);
+      if (actions.length) await apply(actions);
+      return load();
+    },
+    // « Tester » pour l'option A : un appel par la formule. kind : ok | network (avec formula: disabled | nokey | …) | auth | http.
+    async testFormulaCollect() {
+      const r = await diagnoseConnection(makeFormulaFetch({ docApi: grist.docApi, ...formulaOptions }));
+      return r;
+    },
     // Essaie l'adresse et la clé saisies (pas encore enregistrées) et dit ce qui bloque.
     async testConnection({ gristUrl, apiKey }) {
       return diagnoseConnection(makeApiFetch({ baseUrl: gristUrl, apiKey, fetchFn }));
@@ -254,8 +301,8 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       const t = await readAll();
       const s = settingsOf(t.Reglages);
       if (!s.gristUrl) throw new Error('config');
-      if (s.gristUrl !== 'demo' && !apiKey) throw new Error('key');
-      const fetchJson = s.gristUrl === 'demo' ? makeDemoFetch() : makeApiFetch({ baseUrl: s.gristUrl, apiKey, fetchFn });
+      const fetchJson = s.gristUrl === 'demo' ? makeDemoFetch() : keyedFetch(s, apiKey);
+      if (!fetchJson) throw new Error('key');
       const policy = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
       const base = await load();
       const consoleRows = (t.Fiches || []).filter(r => r.Source === 'console');

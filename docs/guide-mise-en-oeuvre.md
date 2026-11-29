@@ -86,9 +86,9 @@ Son adresse (`…@serviceaccounts.invalid` pour un compte natif) va dans la vue 
 
 Grist a une fonction de formule, `REQUEST()`, qui fait un appel web **depuis le serveur Grist**, pas depuis le navigateur : le blocage décrit plus haut ne s'applique pas. Une formule du document de la DSI peut donc lire l'API avec la clé du compte d'inventaire. Essayé sur un vrai Grist (`node test/explore-grist-natif.mjs`) : elle lit la fiche du document, ses règles, ses tables et ses accès, et toujours aucune ligne de donnée (le compte reste aveuglé) ; changer une cellule relance la lecture.
 
-Vérifier que votre instance l'a activée : dans n'importe quel document, une colonne de formule `REQUEST("https://<votre Grist>/status").text`. « Grist server … is alive » : activée. `#HTTPError` (« REQUEST is not enabled ») : coupée ; c'est un réglage de l'hébergeur (`GRIST_ENABLE_REQUEST_FUNCTION`).
+Vérifier que votre instance l'a activée : dans n'importe quel document, une colonne de formule `REQUEST("https://<votre Grist>/status").text`. « Grist server … is alive » : activée. `#HTTPError` (« REQUEST is not enabled ») : coupée ; c'est un réglage de l'hébergeur (`GRIST_ENABLE_REQUEST_FUNCTION`). **Sur le Grist de la DINUM, elle est coupée** (constaté le 29/11/2026) : l'option est à demander à la DINUM.
 
-Précautions, si elle est activée : la clé vit dans le document de la DSI (exception à la consigne S6), dans une table que seuls les propriétaires lisent ; la modification de la structure (donc des formules) est réservée aux propriétaires ; la formule n'appelle que les routes de lecture de la collecte, sur l'hôte de l'instance, jamais `/api/profile/apikey` (qui rend la clé). Intégration dans la console : en préparation.
+Précautions, si elle est activée : la clé vit dans le document de la DSI (exception à la consigne S6), dans une table que seuls les propriétaires lisent ; la modification de la structure (donc des formules) est réservée aux propriétaires ; la formule n'appelle que les routes de lecture de la collecte, sur l'hôte de l'instance, jamais `/api/profile/apikey` (qui rend la clé). Dans la console, le fond est prêt et essayé dans un vrai widget (`node test/real-formula.mjs`) : installation (tables, règles, clé), test, collecte, retrait. L'écran pour l'activer viendra si l'instance a `REQUEST`.
 
 ### B. Le collecteur planifié (hors Grist)
 

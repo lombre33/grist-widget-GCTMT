@@ -59,7 +59,7 @@ Consigne d'Antoine : tout tourne dans Grist ; ce qui tourne à côté (collecteu
 
 - Le chemin par défaut est probe + formulaire publié + vérification anonyme de la console. Le guide et le README le présentent en premier ; le compte d'inventaire, le collecteur, l'écoute et le serveur passent en options (guide, section 3).
 - Les automations de Grist ne remplacent pas le collecteur (déclenchées par une ligne, `email` réservé aux éditions payantes, `webhook` envoie les lignes).
-- La seule exécution côté serveur interne à Grist est la formule `REQUEST()` : elle permettrait la collecte avec la clé sans programme (essayé en local), si l'hébergeur l'a activée, au prix de la clé dans le document de la DSI (exception à S6, protégée par des règles). À vérifier à la DINUM avant de la brancher.
+- La seule exécution côté serveur interne à Grist est la formule `REQUEST()` : elle permettrait la collecte avec la clé sans programme (essayé en local), si l'hébergeur l'a activée, au prix de la clé dans le document de la DSI (exception à S6, protégée par des règles). **Coupée à la DINUM** (constaté le 29/11, 19:08) : le fond est prêt et essayé (`console/public/formula-collect.js`), sans écran.
 
 ## Backlog
 

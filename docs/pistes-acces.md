@@ -4,7 +4,7 @@
 >
 > Constats nouveaux pendant l'intégration : un document **privé** mis à la corbeille rend encore 403 à l'anonyme (seul un 404 dit « supprimé ») ; un **changement de règles** n'arrive pas comme un message au compte en écoute : Grist recharge le document (on le note sans auteur et on relit la fiche) ; les widgets proposés par le Grist de la DINUM sont servis depuis `betagouv.github.io`, `gristgouv.github.io` et `grist-plugin.opendatateam.fr`, aucun sous `numerique.gouv.fr` : la lecture des personnes par la session reste dépendante de la DINUM.
 
-> **Tout dans Grist par défaut** (consigne d'Antoine, 29/11/2026 18:43). Voir la section « Tout dans Grist » en fin de note : les automations de Grist ne remplacent pas le collecteur ; la formule `REQUEST()` le peut, si l'hébergeur l'a activée.
+> **Tout dans Grist par défaut** (consigne d'Antoine, 29/11/2026 18:43). Voir la section « Tout dans Grist » en fin de note : les automations de Grist ne remplacent pas le collecteur ; la formule `REQUEST()` le peut, si l'hébergeur l'a activée (coupée à la DINUM, constaté le 29/11).
 
 Exploration du 29/11/2026, en partant de [acces-constates.md](acces-constates.md). Contraintes gardées : compte de service **lecteur**, **aucune donnée lue**, consignes S1 à S9.
 
@@ -125,10 +125,12 @@ Une formule Grist peut faire un appel web : `REQUEST(url, params, headers)`. L'a
 | Changer une cellule dont dépend la formule | la formule relit (sinon la réponse reste en cache) |
 | Grist sans le réglage | `#HTTPError`, détail « REQUEST is not enabled » |
 
+Essai de bout en bout (`node test/real-formula.mjs`) : la console installe la collecte par formule (tables `Requetes` et `CleInventaire`, règles, clé), la teste, collecte deux documents sans probe en 2 à 6 s, relit un document à la corbeille, et l'arrête. Un éditeur du document de la DSI ne lit pas la clé (table, téléchargement, historique, connexion ouverte), ne peut ni changer ni ajouter de formule, et la formule refuse `/api/profile/apikey`, un autre hôte et `sql`. **Faille trouvée et corrigée pendant l'essai** : la règle « structure réservée aux propriétaires » écrite sur `*SPECIAL:SchemaEdit` n'a aucun effet (l'éditeur réécrivait la formule pour lire la clé) ; elle doit être sur la ressource par défaut `*:*`. Un changement de règles fait recharger le widget : l'installation part donc en une seule écriture.
+
 Ce que ça permettrait : la collecte avec la clé **dans Grist**, à chaque ouverture de la console, sans programme. Le code de collecte ne change pas : il suffit de remplacer l'appel réseau par une ligne d'une table « Requêtes » dont la formule fait l'appel.
 
 Conditions et risques :
-- le réglage `GRIST_ENABLE_REQUEST_FUNCTION` chez l'hébergeur (coupé par défaut ; à vérifier à la DINUM par une formule `REQUEST("https://grist.numerique.gouv.fr/status").text`) ;
+- le réglage `GRIST_ENABLE_REQUEST_FUNCTION` chez l'hébergeur (coupé par défaut). **Coupé à la DINUM** : constaté par Antoine le 29/11/2026 à 19:08 avec `REQUEST("https://grist.numerique.gouv.fr/status").text` (« REQUEST is not enabled ») ;
 - la clé **vit dans le document de la DSI** : exception à S6. Parades : table lisible des seuls propriétaires ; structure (donc formules) modifiable par les seuls propriétaires ; la formule n'accepte que les routes de lecture de la collecte sur l'hôte de l'instance. Constaté : `GET /api/profile/apikey` avec la clé **rend la clé** ; sans cette liste blanche, un éditeur du document de la DSI pourrait la lire ;
 - pas de planification : la collecte a lieu quand quelqu'un ouvre la console (le collecteur hors Grist reste l'option pour « toutes les heures, même sans personne »).
 
@@ -137,5 +139,5 @@ Pistes refermées en passant : une clé API n'est acceptée que dans l'en-tête 
 ### Recommandation
 
 1. Garder par défaut le chemin 100 % Grist : probe, formulaire, vérification anonyme. C'est ce que la 0.9 fait déjà ; le guide le présente maintenant en premier.
-2. Vérifier `REQUEST` à la DINUM. Si elle est activée : brancher la collecte par formule dans la console (option A), ce qui rend le compte d'inventaire utile sans rien hors de Grist. Sinon : la demander à la DINUM, et garder le collecteur comme option hors Grist.
+2. `REQUEST` est coupée à la DINUM : la demander. Le fond de la collecte par formule est prêt et essayé (`console/public/formula-collect.js`, `node test/real-formula.mjs`, y compris dans un vrai widget et avec un éditeur qui tente de lire la clé) ; il ne manque que l'écran. En attendant, le collecteur reste l'option hors Grist.
 3. Sans A ni B, le compte d'inventaire ne sert à rien à la DINUM : la probe pourrait alors ne plus demander de l'inviter.
