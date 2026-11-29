@@ -61,7 +61,7 @@ Consigne d'Antoine : tout tourne dans Grist ; ce qui tourne à côté (collecteu
 - Les automations de Grist ne remplacent pas le collecteur (déclenchées par une ligne, `email` réservé aux éditions payantes, `webhook` envoie les lignes).
 - La seule exécution côté serveur interne à Grist est la formule `REQUEST()` : elle permettrait la collecte avec la clé sans programme (essayé en local), si l'hébergeur l'a activée, au prix de la clé dans le document de la DSI (exception à S6, protégée par des règles). **Coupée à la DINUM** (constaté le 29/11, 19:08) : le fond est prêt et essayé (`console/public/formula-collect.js`), sans écran.
 - **Rien ne s'obtient de la DINUM** (Antoine, 29/11, 19:22) : `REQUEST`, l'hébergement sous `numerique.gouv.fr`, le journal d'audit et les domaines de webhooks ne sont pas des options. À la DINUM, le compte d'inventaire ne sert que par le collecteur, hors Grist.
-- **Choix d'Antoine (29/11, 19:33)** : on garde le fonctionnement probe + appels API du compte. À la DINUM, ces appels passent par le collecteur planifié (option B, hors Grist) ; la probe continue de faire inviter le compte.
+- **Rien hors de Grist** (Antoine, 29/11, 19:34) : le collecteur, l'écoute et le serveur sont un dernier recours (« plan Z »), pas un chemin prévu. On ne travaille que ce qui se passe dans les widgets. Antoine souhaite garder probe + appels API du compte ; or, dans le widget, la clé est bloquée à la DINUM (CORS). Vérification demandée (« Tester la connexion » dans la console) avant de décider du sort du compte.
 
 ## Backlog
 

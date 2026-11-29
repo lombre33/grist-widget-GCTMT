@@ -68,7 +68,7 @@ Un éditeur qui ouvre la probe voit une collecte partielle : la liste des person
 
 Sur le Grist de la DINUM, rien ne s'obtient de l'hébergeur : seules **B, C et E** sont possibles, et toutes tournent hors de Grist. A et D ne valent que pour une autre instance.
 
-**Choix retenu à la DINUM (29/11/2026)** : la probe **et** le compte d'inventaire, dont les appels passent par le collecteur planifié (B). La probe continue donc de faire inviter le compte.
+**Consigne (29/11/2026)** : rien hors de Grist. Les options B, C et E sont un dernier recours, pas un chemin prévu. À la DINUM, le compte d'inventaire ne peut donc servir à rien depuis le widget : sa clé y est bloquée (CORS).
 
 | Option | Ce qu'elle ajoute | Où elle tourne | Ce qu'il faut |
 |---|---|---|---|
