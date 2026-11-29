@@ -82,3 +82,8 @@ Une instance au CORS fermé, un Grist hébergé ou de version différente (celui
 - **B. document d'avant 0.8** : « Ajouter Depots » (rien n'est recréé), puis une seule liste : dépublier l'ancien formulaire (sa page part avec), voir et copier la clé avant de l'effacer, ranger. À la fin, la barre de gauche ne garde que la console et le formulaire, les copies vides (Depots2…) sont supprimées, une copie qui contient des lignes est gardée, et toutes les fiches restent.
 
 Constat de cet essai : une option posée par un widget (`grist.setOption`) reste un brouillon tant que personne ne clique « Save » sur la section, et se perd au rechargement du document. La probe écrit donc aussi dans le stockage du navigateur et relit le plus récent des deux (`probe/persist.js`).
+
+
+## Version locale (`npm run test:local`)
+
+Sur le Grist à authentification par en-tête (port 8485), relancé avec `GRIST_ENABLE_SERVICE_ACCOUNTS=true` et `ALLOWED_WEBHOOK_DOMAINS=hook.example.org`. L'essai crée un compte de service natif, l'invite dans quatre documents (lecteur aveuglé, lecteur, éditeur, propriétaire), lance la vraie appli locale avec un profil neuf et pilote la page dans Chromium : saisie et test de la connexion, clé gardée en 0600 et jamais renvoyée, collecte, rôle affiché par document, écran Compte, fiches (personnes et webhooks selon le rôle), aucun appel vers une table de données, relance avec la clé relue. Captures dans `/tmp/shots/local`.

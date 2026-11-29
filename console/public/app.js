@@ -11,6 +11,7 @@ import { probeUrl } from '../../shared/fiche.js';
 import { tracking, TRACKING_TONE, probeAge } from '../../shared/tracking.js';
 import { groupRules, PERMISSION_ORDER } from './acl-view.js';
 import { sectionHead, copyButton } from '../../shared/ui.js';
+import { visibilityOf, accountSummary, PARTS, PROFILES, PROFILE_ORDER } from '../../shared/account-view.js';
 
 const INVENTORY_MEMO = 'Ground Control : compte d’inventaire';
 
@@ -23,23 +24,28 @@ const t = (k, v) => I18n.t(k, v);
 
 const $ = id => document.getElementById(id);
 const S = { data: null, loadError: null, settingsNote: null, view: 'docs', filter: 'all', query: '', openDoc: null, showIgnored: false, ruleFilter: '', draft: null, savedNote: false, busy: false };
-const VIEWS = ['docs', 'alerts', 'widgets', 'probes', 'rules', 'settings'];
-// Deux groupes dans le rail : ce que la DSI regarde chaque jour, puis ce qu'elle règle une fois.
-const NAV_GROUPS = [['track', ['docs', 'alerts', 'widgets', 'probes']], ['config', ['rules', 'settings']]];
-const NAV_ICON = { docs: 'docs', alerts: 'alert', widgets: 'widget', rules: 'rules', probes: 'probe', settings: 'settings' };
+// Le fond : le serveur Node (index.html), le document Grist de la DSI (widget.html, data-mode="grist") ou la version locale (local.html, data-mode="local", seulement le compte de service).
+const MODE = ['grist', 'local'].includes(document.documentElement.dataset.mode) ? document.documentElement.dataset.mode : 'http';
+const LOCAL = MODE === 'local';
+// Deux groupes dans le rail : ce que la DSI regarde chaque jour, puis ce qu'elle règle une fois. En local, pas de probe : l'écran « Compte » dit ce que le compte voit.
+const NAV_GROUPS = LOCAL
+  ? [['track', ['docs', 'alerts', 'widgets']], ['config', ['account', 'rules', 'settings']]]
+  : [['track', ['docs', 'alerts', 'widgets', 'probes']], ['config', ['rules', 'settings']]];
+const VIEWS = NAV_GROUPS.flatMap(([, v]) => v);
+const NAV_ICON = { docs: 'docs', alerts: 'alert', widgets: 'widget', rules: 'rules', probes: 'probe', settings: 'settings', account: 'user' };
 // Les alertes qui se règlent en recopiant l'adresse de la probe : le bouton « Copier » est posé à côté.
 const PROBE_FIX_RULES = new Set(['probe-outdated', 'probe-silent', 'probe-removed']);
 const SEV_ICON = { critical: 'alert', warn: 'alert', info: 'info' };
 
-// Le fond : le serveur Node (index.html) ou le document Grist de la DSI (widget.html, data-mode="grist").
-const MODE = document.documentElement.dataset.mode === 'grist' ? 'grist' : 'http';
 if (MODE === 'grist') window.grist.ready({ requiredAccess: 'full' });
 const backend = MODE === 'grist'
   ? (await import('./backend-grist.js')).createGristBackend({ grist: window.grist })
-  : (await import('./backend-http.js')).createHttpBackend();
+  : LOCAL ? (await import('./backend-local.js')).createLocalBackend()
+    : (await import('./backend-http.js')).createHttpBackend();
 
 async function refresh() {
-  try { S.data = await backend.load(); S.loadError = null; } catch (e) { S.loadError = e.message || String(e); }
+  try { S.data = await backend.load(); S.loadError = null; } catch (e) { S.loadError = e.token ? t('local.token') : e.message || String(e); }
+  if (!S.data && S.loadError) $('view').replaceChildren(h('div', { class: 'card empty', role: 'alert' }, icon('lock', { size: 28 }), S.loadError));
   render();
   return S.data;
 }
@@ -49,7 +55,7 @@ async function collect() {
   try {
     S.data = await backend.collect(d => { S.data = d; render(); }, { apiKey: S.sessionKey }) || S.data;
   } catch (e) {
-    S.data = { ...S.data, error: e.message === 'config' ? t('top.needConfig') : e.message === 'key' ? t('top.needKey') : e.network ? t('probes.set.test.network', { url: e.url }) : e.message };
+    S.data = { ...S.data, error: e.token ? t('local.token') : e.message === 'config' ? t('top.needConfig') : e.message === 'key' ? t('top.needKey') : e.network ? t('probes.set.test.network', { url: e.url }) : e.message };
   }
   S.busy = false;
   // Lancée depuis les réglages, une collecte réussie montre son résultat : la liste des documents.
@@ -151,10 +157,19 @@ function renderTop() {
   const setupMissing = d?.setup?.missing.length > 0;
   notice.hidden = !(d && (!d.configured || d.error || setupMissing));
   notice.classList.toggle('is-error', Boolean(d?.error));
-  const msg = d?.error || (setupMissing ? t('top.needSetup') : !d?.configured ? t(MODE === 'grist' ? 'top.notConfiguredGrist' : 'top.notConfigured') : '');
+  const msg = (d?.error && errorText(d.error)) || (setupMissing ? t('top.needSetup') : !d?.configured ? t(MODE === 'grist' ? 'top.notConfiguredGrist' : LOCAL ? 'local.notConfigured' : 'top.notConfigured') : '');
   notice.replaceChildren();
   put(notice, icon(d?.error ? 'alert' : 'info', { size: 16 }), h('span', { class: 'grow' }, msg),
-    !d?.error && MODE === 'grist' && S.view !== 'settings' ? h('button', { class: 'btn btn-sm', on: { click: () => go('settings') } }, t('nav.settings')) : null);
+    (MODE === 'grist' || LOCAL) && S.view !== 'settings' && (!d?.error || LOCAL) ? h('button', { class: 'btn btn-sm', on: { click: () => go('settings') } }, t('nav.settings')) : null);
+}
+
+// Les erreurs de collecte de la version locale arrivent codées (config, network:<adresse>, auth:<statut>).
+function errorText(e) {
+  if (!LOCAL || typeof e !== 'string') return e;
+  if (e === 'config') return t('top.needConfig');
+  if (e.startsWith('network:')) return t('local.network', { url: e.slice(8) });
+  if (e.startsWith('auth:')) return t('probes.set.test.auth', { status: e.slice(5) });
+  return e;
 }
 
 // ---------- Vue Documents ----------
@@ -164,6 +179,7 @@ function matchesFilter(f) {
   if (S.filter === 'full') return fullWidgets(f).length > 0;
   if (S.filter === 'inactive') return Boolean(isInactive(f));
   if (S.filter === 'stale') return ageOf(f).stale;
+  if (S.filter === 'risky') return !f.gone && visibilityOf(f).risk.length > 0;
   return true;
 }
 
@@ -182,20 +198,22 @@ function renderDocs(view) {
   const full = d.docs.flatMap(f => fullWidgets(f).map(w => ({ f, w })));
   const fullUntrusted = full.filter(({ w }) => !hostMatches(w.host, d.policy.trustedWidgetHosts)).length;
   const stat = (value, label, sub, onClick, cls = 'is-accent') => h('button', { class: `stat ${cls}`, on: { click: onClick } }, h('span', { class: 'value' }, String(value)), h('span', { class: 'label' }, label), h('span', { class: 'sub-line' }, sub));
-  const filters = ['all', 'critical', 'public', 'full', 'stale', 'inactive'];
+  const filters = ['all', 'critical', 'public', 'full', LOCAL ? 'risky' : 'stale', 'inactive'];
   const stale = d.docs.filter(f => ageOf(f).stale).length;
+  const risky = LOCAL ? d.docs.filter(f => !f.gone && visibilityOf(f).risk.length).length : 0;
   const rows = d.docs.filter(matchesFilter).filter(matchesQuery).sort((a, b) => {
     const ca = countBySeverity(docAlerts(a.docId)), cb = countBySeverity(docAlerts(b.docId));
     return cb.critical - ca.critical || cb.warn - ca.warn || docName(a).localeCompare(docName(b));
   });
   put(view,
-    pageHead(t('nav.docs'), t('docs.sub')),
+    pageHead(t('nav.docs'), t(LOCAL ? 'docs.subLocal' : 'docs.sub')),
     h('div', { class: 'stats' },
-      stat(d.docs.length, t('stat.docs'), t('stat.docsSub', { probes: d.probeCount }), () => setFilter('all')),
+      stat(d.docs.length, t('stat.docs'), LOCAL ? t('stat.docsSubLocal') : t('stat.docsSub', { probes: d.probeCount }), () => setFilter('all')),
       stat(crit, t('stat.critical'), t('stat.criticalSub', { n: alerts.length }), () => go('alerts'), crit ? 'is-critical' : 'is-ok'),
       stat(pub, t('stat.public'), '', () => setFilter('public'), pub ? 'is-warn' : 'is-ok'),
       stat(full.length, t('stat.full'), t('stat.fullSub', { n: fullUntrusted }), () => setFilter('full'), fullUntrusted ? 'is-warn' : 'is-ok'),
-      stat(stale, t('stat.stale'), t('stat.staleSub', { n: d.policy.probeSilentDays }), () => setFilter('stale'), stale ? 'is-warn' : 'is-ok'),
+      LOCAL ? stat(risky, t('stat.risky'), t('stat.riskySub'), () => setFilter('risky'), risky ? 'is-warn' : 'is-ok')
+        : stat(stale, t('stat.stale'), t('stat.staleSub', { n: d.policy.probeSilentDays }), () => setFilter('stale'), stale ? 'is-warn' : 'is-ok'),
     ),
     h('div', { class: 'toolbar' },
       h('input', { class: 'search', type: 'search', placeholder: t('docs.search'), 'aria-label': t('docs.search'), value: S.query, on: { input: e => { S.query = e.target.value; renderView(true); } } }),
@@ -210,7 +228,7 @@ function renderDocs(view) {
 function docTable(rows) {
   if (!rows.length) return h('div', { class: 'empty' }, icon('docs', { size: 28 }), t('docs.empty'));
   return h('table', { class: 'grid' },
-    h('thead', {}, h('tr', {}, ['name', 'people', 'public', 'widgets', 'alerts', 'probe', 'activity', 'source'].map(c => h('th', { scope: 'col', class: c === 'source' ? 'col-source' : null }, t(`col.${c}`))))),
+    h('thead', {}, h('tr', {}, ['name', 'people', 'public', 'widgets', 'alerts', LOCAL ? 'account' : 'probe', 'activity', LOCAL ? null : 'source'].filter(Boolean).map(c => h('th', { scope: 'col', class: c === 'source' ? 'col-source' : null }, t(`col.${c}`))))),
     h('tbody', {}, rows.map(f => {
       const al = countBySeverity(docAlerts(f.docId));
       const users = f.access?.users || [];
@@ -226,9 +244,9 @@ function docTable(rows) {
         h('td', {}, al.critical + al.warn + al.info === 0
           ? h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('docs.noAlert'))
           : h('div', { class: 'chips chips-compact' }, SEVERITIES.filter(s => al[s]).map(s => { const c = sevChip(s, String(al[s])); c.title = `${al[s]} ${t(`sev.${s}`).toLowerCase()}`; return c; }))),
-        ageCell(ageOf(f)),
+        LOCAL ? h('td', { class: 'nowrap' }, profileChip(visibilityOf(f).profile)) : ageCell(ageOf(f)),
         h('td', { class: 'nowrap' }, activityText(f.lastActionAt || f.updatedAt)),
-        h('td', { class: 'col-source' }, h('span', { class: 'muted' }, t(f.source === 'console' ? 'src.console' : f.source === 'probe' ? 'src.probe' : 'src.both'))),
+        LOCAL ? null : h('td', { class: 'col-source' }, h('span', { class: 'muted' }, t(f.source === 'console' ? 'src.console' : f.source === 'probe' ? 'src.probe' : 'src.both'))),
       );
     })),
   );
@@ -410,7 +428,8 @@ function upgradeTodos(d) {
 
 function renderSettings(view) {
   const d = S.data;
-  put(view, pageHead(t('settings.title'), t(MODE === 'grist' ? 'settings.sub' : 'settings.subHttp')));
+  put(view, pageHead(t('settings.title'), t(MODE === 'grist' ? 'settings.sub' : LOCAL ? 'local.settings.sub' : 'settings.subHttp')));
+  if (LOCAL) { renderLocalSettings(view, d); return; }
   if (MODE !== 'grist') { put(view, probeInstallPanel(d, null)); return; }
   const st = d.settings || {};
   // 0. Le document n'a pas (toutes) ses tables : une seule action, qui dit ce qu'elle ajoute et qu'elle ne recrée rien.
@@ -496,6 +515,88 @@ function renderSettings(view) {
           h('code', { class: 'cmd' }, 'DSI_DOC_KEY=… GRIST_SERVICE_KEY=… npm run collect -- --doc https://<hôte-grist>/o/<org>/doc/<identifiant-de-ce-document>')) : null,
         d.accountMode ? h('div', { class: 'adv-item' }, h('h3', {}, t('settings.adv.listenTitle')), h('p', {}, t(d.listening ? 'track.listening' : 'settings.adv.listenHelp')),
           h('code', { class: 'cmd' }, 'DSI_DOC_URL=… DSI_DOC_KEY=… GRIST_SERVICE_KEY=… npm run listen')) : null)),
+  );
+}
+
+// ---------- Version locale : la connexion du compte de service ----------
+// La clé ne revient jamais du serveur local : on n'en voit que la fin. Un champ vide à l'enregistrement garde la clé déjà gardée.
+function renderLocalSettings(view, d) {
+  const c = d.connection || {};
+  const url = h('input', { id: 'l-url', type: 'text', spellcheck: 'false', autocomplete: 'off', placeholder: 'https://grist.numerique.gouv.fr', value: S.localDraft?.url ?? c.gristUrl ?? '', disabled: c.fromEnv || null, on: { input: e => { (S.localDraft ||= {}).url = e.target.value; } } });
+  const key = h('input', { id: 'l-key', type: 'password', spellcheck: 'false', autocomplete: 'off', placeholder: c.keyHint ? t('local.key.keep', { hint: c.keyHint }) : '', value: S.localDraft?.key ?? '', disabled: c.fromEnv || null, on: { input: e => { (S.localDraft ||= {}).key = e.target.value; } } });
+  const auto = h('select', { id: 'l-auto', on: { change: async e => { S.data = await backend.saveConnection({ autoMinutes: Number(e.target.value) }); render(); } } },
+    [0, 15, 60, 240, 1440].map(m => h('option', { value: String(m), selected: Number(c.autoMinutes) === m || null }, t(m ? 'local.auto.every' : 'local.auto.off', { n: m >= 60 ? m / 60 : m, unit: t(m >= 60 ? 'local.auto.h' : 'local.auto.min') }))));
+  const test = async () => {
+    S.lastTest = { tone: 'info', text: t('probes.set.test.running') }; render();
+    let r;
+    try { r = await backend.testConnection({ gristUrl: url.value.trim(), apiKey: key.value.trim() }); } catch (e) { r = { kind: 'network', url: url.value }; }
+    S.lastTest = r.kind === 'ok' ? { tone: 'ok', text: t('probes.set.test.ok', { who: r.who ? ` (${r.who})` : '' }) }
+      : r.kind === 'nourl' ? { tone: 'warn', text: t('probes.set.test.noUrl') } : r.kind === 'nokey' ? { tone: 'warn', text: t('probes.set.test.noKey') }
+        : { tone: 'critical', text: r.kind === 'network' ? t('local.network', { url: r.url || url.value }) : t(`probes.set.test.${r.kind}`, { url: r.url || url.value, status: r.status || 0 }) };
+    S.lastTest.at = new Date().toLocaleTimeString(I18n.language, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    render();
+  };
+  const save = async () => {
+    S.data = await backend.saveConnection({ gristUrl: url.value.trim(), apiKey: key.value.trim() });
+    S.localDraft = null; S.settingsNote = t('probes.set.saved'); render();
+  };
+  const keyState = c.fromEnv ? chipOf('info', 'lock', t('local.key.env'))
+    : c.keyHint ? chipOf('ok', 'check', t('local.key.stored', { hint: c.keyHint })) : chipOf('muted', 'lock', t('key.state.none'));
+  put(view,
+    panel(1, Boolean(d.configured && d.collectedAt), t('local.conn.title'), t('local.conn.help'),
+      h('div', { class: 'field' }, h('label', { for: 'l-url' }, t('probes.set.apiUrl')), url),
+      h('div', { class: 'field' }, h('label', { for: 'l-key' }, t('local.key.label')), key,
+        h('p', { class: 'key-state', id: 'key-state' }, keyState, ' ', h('span', { class: 'muted' }, t('local.key.where', { dir: c.dir || '—' })))),
+      S.lastTest ? banner(S.lastTest.tone, S.lastTest.tone === 'ok' ? 'check' : S.lastTest.tone === 'info' ? 'refresh' : 'alert', h('strong', {}, `${t('probes.set.test')} · ${S.lastTest.at || ''}`), h('div', { id: 'test-result' }, S.lastTest.text)) : null,
+      h('div', { class: 'panel-row' },
+        c.fromEnv ? null : h('button', { class: 'btn btn-primary', on: { click: save } }, icon('check'), t('probes.set.save')),
+        h('button', { class: 'btn', on: { click: test } }, icon('refresh', { size: 14 }), t('probes.set.test')),
+        c.keyHint && !c.fromEnv ? h('button', { class: 'btn btn-quiet', on: { click: async () => { S.data = await backend.forgetKey(); render(); } } }, icon('trash', { size: 14 }), t('local.key.forget')) : null,
+        h('span', { class: 'muted', role: 'status' }, S.settingsNote === t('probes.set.saved') ? S.settingsNote : ''))),
+    panel(2, false, t('local.auto.title'), t('local.auto.help'),
+      h('div', { class: 'field' }, h('label', { for: 'l-auto' }, t('local.auto.label')), auto)),
+  );
+}
+
+// ---------- Version locale : ce que voit le compte ----------
+const PART_ICON = { structure: 'list', widgets: 'widget', rules: 'rules', people: 'users', webhooks: 'link', public: 'globe' };
+const PROFILE_TONE = { 'viewers-blind': 'ok', viewers: 'warn', editors: 'warn', owners: 'critical' };
+const profileChip = p => (p ? chipOf(PROFILE_TONE[p], p === 'viewers-blind' ? 'eyeoff' : p === 'owners' ? 'alert' : 'user', t(`profile.${p}`)) : chipOf('muted', 'info', t('profile.none')));
+const partMark = state => (state === 'ok' ? h('span', { class: 'part part-ok', title: t('seen.state.ok') }, icon('check', { size: 13 }), h('span', { class: 'sr-only' }, t('seen.state.ok')))
+  : h('span', { class: `part part-${state}`, title: t(`seen.state.${state}`) }, '—', h('span', { class: 'sr-only' }, t(`seen.state.${state}`))));
+
+function renderAccount(view) {
+  const d = S.data;
+  const sum = accountSummary(d.docs);
+  const live = d.docs.filter(f => !f.gone);
+  const risky = live.filter(f => (visibilityOf(f).risk || []).length).sort((a, b) => PROFILE_ORDER.indexOf(visibilityOf(b).profile) - PROFILE_ORDER.indexOf(visibilityOf(a).profile) || docName(a).localeCompare(docName(b)));
+  put(view,
+    pageHead(t('nav.account'), d.accountEmail ? t('account.sub', { email: d.accountEmail }) : t('account.subNone')),
+    // Ce que chaque rôle donne : la matrice constatée dans un vrai Grist, et combien de documents sont dans chaque cas.
+    h('section', { class: 'section' }, head({ title: t('account.matrix'), hint: t('account.matrixHelp') }),
+      h('div', { class: 'card table-wrap' }, h('table', { class: 'grid matrix', id: 'role-matrix' },
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, t('account.col.role')), h('th', { scope: 'col', class: 'num' }, t('account.col.docs')),
+          PARTS.map(p => h('th', { scope: 'col', class: 'center' }, icon(PART_ICON[p], { size: 13 }), ' ', t(`seen.${p}`))), h('th', { scope: 'col' }, t('account.col.risk')))),
+        h('tbody', {}, PROFILE_ORDER.map(p => {
+          const row = sum.byProfile[p];
+          return h('tr', { 'data-profile': p, class: row.count ? '' : 'is-empty' },
+            h('td', {}, profileChip(p)),
+            h('td', { class: 'num' }, h('strong', {}, String(row.count))),
+            PARTS.map(x => h('td', { class: 'center' }, PROFILES[p].sees.includes(x) ? partMark('ok') : partMark('role'))),
+            h('td', { class: 'detail' }, PROFILES[p].risk.length ? PROFILES[p].risk.map(r => t(`risk.${r}`)).join(' · ') : t('risk.none')));
+        }))))),
+    // Les documents où le compte a plus que le strict nécessaire.
+    h('section', { class: 'section' }, head({ title: t('account.risky'), count: risky.length, tone: risky.length ? 'warn' : 'ok', hint: t('account.riskyHelp') }),
+      h('div', { class: 'card table-wrap' }, risky.length ? h('table', { class: 'grid', id: 'risky-docs' },
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, t('col.name')), h('th', { scope: 'col' }, t('account.col.role')), h('th', { scope: 'col' }, t('account.col.risk')))),
+        h('tbody', {}, risky.map(f => {
+          const v = visibilityOf(f);
+          return h('tr', { class: 'row', tabindex: 0, on: { click: () => openDrawer(f.docId), keydown: e => { if (e.key === 'Enter') openDrawer(f.docId); } } },
+            h('td', {}, h('div', { class: 'name' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
+            h('td', { class: 'nowrap' }, profileChip(v.profile)),
+            h('td', { class: 'detail' }, v.risk.map(r => t(`risk.${r}`)).join(' · ')));
+        }))) : h('div', { class: 'empty' }, icon('check', { size: 22 }), t('account.riskyNone')))),
+    sum.unknown ? h('p', { class: 'muted note' }, t('account.unknown', { n: sum.unknown })) : null,
   );
 }
 
@@ -624,6 +725,7 @@ function renderDrawer() {
 
   // --- Résumé : ce qui demande de l'attention, avec quoi faire, puis d'où viennent les informations.
   const age = ageOf(f);
+  const vis = visibilityOf(f);
   const summary = [
     // D'où datent ces informations : sans le compte d'inventaire, du dernier envoi de la probe.
     age.at && (f.source === 'probe' || age.stale) ? h('div', { class: `callout ${age.stale ? 'callout-warn' : ''}`, 'data-age': age.stale ? 'stale' : 'ok' }, icon(age.stale ? 'alert' : 'info', { size: 16 }),
@@ -636,13 +738,17 @@ function renderDrawer() {
         h('p', { class: 'alert-card-text' }, alertText(t, a)),
         t(`rule.${a.rule}.fix`) !== `rule.${a.rule}.fix` ? h('div', { class: 'alert-card-fix' }, h('span', {}, h('b', {}, `${t('drawer.todo')} : `), t(`rule.${a.rule}.fix`)),
           PROBE_FIX_RULES.has(a.rule) && MODE === 'grist' ? probeCopy() : null) : null)),
+    // En local : ce que le compte voit de ce document, et ce qu'il pourrait y faire de plus.
+    LOCAL ? [head({ tag: 'h3', title: t('drawer.accountTitle') }),
+      h('div', { class: 'irow', id: 'drawer-account' }, h('span', { class: 'irow-main' }, h('span', {}, profileChip(vis.profile)), vis.risk.length ? h('span', { class: 'irow-sub' }, vis.risk.map(r => t(`risk.${r}`)).join(' · ')) : null)),
+      h('div', { class: 'parts' }, PARTS.map(p => h('span', { class: `part-line part-${vis.parts[p]}`, 'data-part': p }, partMark(vis.parts[p]), ' ', t(`seen.${p}`), vis.parts[p] === 'ok' ? null : h('span', { class: 'muted' }, ` · ${t(`seen.state.${vis.parts[p]}`)}`))))] : null,
     head({ tag: 'h3', title: t('drawer.about') }),
     h('dl', { class: 'kv' },
       h('dt', {}, t('col.source')), h('dd', {}, t(f.source === 'console' ? 'src.console' : f.source === 'probe' ? 'src.probe' : 'src.both')),
       h('dt', {}, t('detail.collectedAt')), h('dd', {}, fmtDate(f.collectedAt)),
       h('dt', {}, t('col.activity')), h('dd', {}, `${activityText(f.updatedAt)} (${fmtDate(f.updatedAt)})`),
       f.lastAction || f.lastActionAt ? [h('dt', {}, t('detail.lastAction')), h('dd', {}, f.lastActionAt ? fmtDate(f.lastActionAt) : `n° ${f.lastAction.n}`)] : null,
-      h('dt', {}, 'Probe'), h('dd', probeSeen ? {} : { class: 'muted' }, probeSeen ? fmtDate(probeSeen) : t('detail.noProbe')),
+      LOCAL ? null : [h('dt', {}, 'Probe'), h('dd', probeSeen ? {} : { class: 'muted' }, probeSeen ? fmtDate(probeSeen) : t('detail.noProbe'))],
       f.errors?.length ? [h('dt', {}, t('detail.unreadable')), h('dd', {}, t('detail.errors', { parts: [...new Set(f.errors.map(e => e.part))].join(', ') }))] : null),
     // L'écoute en direct (console/listener.mjs) : qui a changé la structure, à la seconde. Les changements de données ne sont pas transmis au compte.
     f.events?.length ? [head({ tag: 'h3', title: t('drawer.eventsTitle'), hint: t('drawer.eventsHelp') }),
@@ -732,14 +838,17 @@ function renderDrawer() {
       h('div', { class: 'grow' },
         h('h2', { id: 'drawer-title' }, docName(f)),
         h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › ')),
-        h('div', { class: 'status-line' }, worst ? sevChip(worst, t('drawer.status.alerts', { n: alerts.length })) : h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('drawer.status.ok')), ' ', trackChip(trackOf(f)))),
+        h('div', { class: 'status-line' }, worst ? sevChip(worst, t('drawer.status.alerts', { n: alerts.length })) : h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('drawer.status.ok')), ' ',
+          // En local, sans probe : le suivi ne dit quelque chose que si le document a disparu ou si le compte n'est pas aveugle.
+          LOCAL && !GONE.has(trackOf(f).state) && trackOf(f).state !== 'account-open' ? null : trackChip(trackOf(f)))),
       safeLink(f.url) ? h('a', { class: 'btn btn-sm', href: safeLink(f.url), target: '_blank', rel: 'noopener noreferrer' }, icon('external', { size: 13 }), t('detail.open')) : null,
       h('button', { class: 'btn btn-icon btn-sm btn-quiet', 'aria-label': t('detail.close'), on: { click: closeDrawer } }, icon('close'))),
     h('div', { class: 'tiles' },
       tile('access', t('drawer.tile.people'), f.access ? String(users.length) : '—', f.access ? t('drawer.owners', { n: owners }) : t('drawer.unread'), f.access && owners < 2 ? 'warn' : ''),
       tile('access', t('drawer.tile.public'), pub ? t('drawer.open') : f.access || f.publicAccess?.state === 'private' ? t('drawer.no') : '—', pub ? t(`role.${pub}`) : f.publicAccess?.state === 'private' ? t('drawer.checkedNoKey') : f.access ? '' : t('drawer.unread'), pub ? 'danger' : ''),
       tile('widgets', t('drawer.tile.widgets'), custom ? String(custom.length) : '—', custom ? (fullCount ? t('drawer.fullAccess', { n: fullCount }) : t('drawer.noFullAccess')) : t('drawer.unread'), fullCount || untrustedCount ? 'warn' : ''),
-      tile('summary', t('drawer.tile.probe'), ageText(age), age.at ? fmtDate(age.at) : '', age.stale ? 'warn' : ''),
+      LOCAL ? tile('summary', t('drawer.tile.account'), vis.profile ? t(`profile.short.${vis.profile}`) : '—', vis.risk.length ? t(`risk.${vis.risk.at(-1)}`) : t('risk.none'), vis.profile === 'owners' ? 'danger' : vis.risk.length ? 'warn' : '')
+        : tile('summary', t('drawer.tile.probe'), ageText(age), age.at ? fmtDate(age.at) : '', age.stale ? 'warn' : ''),
       tile('summary', t('drawer.tile.activity'), activityText(f.updatedAt), fmtDate(f.updatedAt))),
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, b]) => h('button', {
       class: 'tab', role: 'tab', type: 'button', 'aria-selected': String(tab === id), on: { click: () => { S.drawerTab = id; renderDrawer(); } },
@@ -770,7 +879,7 @@ function renderView(keepFocus) {
   const active = keepFocus && document.activeElement?.classList.contains('search');
   const start = active ? document.activeElement.selectionStart : null;
   view.replaceChildren();
-  ({ docs: renderDocs, alerts: renderAlerts, widgets: renderWidgets, rules: renderRules, probes: renderProbes, settings: renderSettings })[S.view](view);
+  ({ docs: renderDocs, alerts: renderAlerts, widgets: renderWidgets, rules: renderRules, probes: renderProbes, settings: renderSettings, account: renderAccount })[S.view](view);
   if (active) { const s = view.querySelector('.search'); s.focus(); s.setSelectionRange(start, start); }
 }
 

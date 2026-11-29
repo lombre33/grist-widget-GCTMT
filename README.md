@@ -29,6 +29,10 @@ La DSI a un **document Grist à elle**. La console y vit comme un widget, ses do
 - **Règles de sécurité** : la DSI règle les gravités, les hôtes de widgets de confiance et les domaines internes. La console et la probe évaluent les mêmes règles avec le même code (`shared/rules.js`). La probe reçoit la politique dans son adresse.
 - **Options** (voir le [guide](docs/guide-mise-en-oeuvre.md), section 3) : un compte d'inventaire invité en lecteur et aveuglé par deux règles, pour voir aussi les documents sans probe. Coupé par défaut, il s'allume dans un bloc replié des Réglages ; la console n'affiche alors ni champ de clé ni bouton de collecte. À la DINUM, seulement hors de Grist, par un collecteur planifié (la formule `REQUEST()`, qui le ferait dans Grist, y est coupée). Plus une écoute en direct et une console avec son propre serveur, toutes deux hors de Grist.
 
+## Version locale (option)
+
+`npm run local` lance la même console sur votre ordinateur, **seulement avec le compte de service** (pas de blocage CORS en local). La clé reste dans votre profil, jamais dans le dépôt. Ce que voit le compte selon son rôle (lecteur aveuglé, lecteur, éditeur, propriétaire) : [docs/version-locale.md](docs/version-locale.md).
+
 ## Essayer en deux minutes
 
 ```sh
@@ -46,6 +50,7 @@ npm run demo            # console de démonstration : http://localhost:8787
 | Dossier | Rôle |
 | --- | --- |
 | `console/` | Ground Control : interface (`public/`, `widget.html` pour Grist, `index.html` pour le serveur), collecte par l'API (`collect.mjs`), jeu de démonstration, serveur Node optionnel (`server.mjs`) |
+| `local/` | Version locale (client lourd, option) : serveur sur 127.0.0.1, clé dans le profil (`store.mjs`) |
 | `probe/` | Major Tom : le widget Grist (`index.html`), la collecte, les règles du compte (`acl.js`) |
 | `shared/` | Code commun à la console et à la probe : fiche d'un document, moteur de règles, textes, icônes, composants CSS |
 | `maquette/` | Les écrans cibles, en HTML statique, avec la V2 |

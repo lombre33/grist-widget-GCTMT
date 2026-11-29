@@ -158,7 +158,8 @@ export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl, acc
     pages: views ? views.map(v => v.name).filter(Boolean) : null,
     widgets: sections ? widgetsFromSections(sections, views || [], gristTables || []) : null,
     // Un compte lecteur (le compte d'inventaire) ne voit que lui-même dans la liste (`personal: true`, constaté) : ce n'est pas la liste du document, on ne s'en sert pas (sinon « aucun propriétaire »).
-    access: accessBody && !accessBody.personal ? accessFromDocAccess(accessBody) : null,
+    // Un éditeur reçoit aussi `personal: true`, mais avec toute la liste du document (constaté, test/explore-roles.mjs) : elle sert.
+    access: accessBody && (!accessBody.personal || ['editors', 'owners'].includes(account?.role)) ? accessFromDocAccess(accessBody) : null,
     acl,
     attributeUsers,
     ruleEmails: aclRules ? emailsFromRules(aclRules, [accountEmail]) : null,
