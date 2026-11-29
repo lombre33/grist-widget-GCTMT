@@ -20,7 +20,7 @@ const onFail = async e => { console.error(e.message); if (current) { await curre
 process.on('unhandledRejection', onFail); process.on('uncaughtException', onFail);
 const watch = page => {
   page.on('pageerror', e => problems.push(`pageerror: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource.*(404|401)/.test(m.text())) problems.push(`console: ${m.text().replace(/\?[^ ']*/g, '?…').slice(0, 300)} @ ${m.location().url}`); });
+  page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource.*(404|401|403)/.test(m.text())) problems.push(`console: ${m.text().replace(/\?[^ ']*/g, '?…').slice(0, 300)} @ ${m.location().url}`); });
 };
 
 // Le vrai script du plugin, servi par ce Grist, à la place de docs.getgrist.com (inaccessible depuis l'environnement d'essai).
@@ -222,9 +222,11 @@ await probe.getByText('Installation').click();
 await probe.getByRole('button', { name: 'Activer l’inventaire' }).click();
 await probe.getByText('Règles en place').waitFor({ timeout: 20000 });
 const rules = (await api(`/docs/${other.docId}/tables/_grist_ACLRules/records`)).records.filter(r => r.fields.memo?.startsWith('Ground Control'));
-assert.equal(rules.length, 2);
+// Les deux règles du compte, et (0.9) l'exception qui lui laisse lire la seule colonne d'adresses de la table d'appairage.
+assert.equal(rules.filter(r => !r.fields.memo.includes('colonne d’adresses')).length, 2);
+assert.equal(rules.filter(r => r.fields.memo.includes('colonne d’adresses') && r.fields.permissionsText === '+R').length, 1);
 console.log('  règles créées :', rules.map(r => `${r.fields.aclFormula} -> ${r.fields.permissionsText}`).join(' | '));
-step('probe : « Activer l’inventaire » a créé les deux règles dans le vrai document');
+step('probe : « Activer l’inventaire » a créé les deux règles et l’exception « colonne d’adresses » dans le vrai document');
 
 // 5. La console voit tout, y compris par la collecte API depuis le navigateur.
 await page.reload();

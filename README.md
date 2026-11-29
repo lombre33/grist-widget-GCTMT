@@ -4,7 +4,7 @@ Inventaire des documents Grist d'une même instance, pour une DSI : qui a accès
 
 Le nom vient de « Grist Control to Major Tom » : la console de la DSI est **Ground Control**, la probe posée dans chaque document est **Major Tom**.
 
-Version : **0.8 (POC)**. Licence GPL v3, charte et kit de Grist Factory.
+Version : **0.9 (POC)**. Licence GPL v3, charte et kit de Grist Factory.
 
 ## Le principe
 
@@ -56,6 +56,8 @@ npm run demo            # console de démonstration : http://localhost:8787
 Testé en essais Node : le moteur de règles, la construction des fiches, la collecte par l'API et par la probe (réponses simulées), la console dans un faux document Grist, le serveur Node. Testé dans Chromium contre un faux Grist : les écrans de la console et de la probe.
 
 **Testé dans un vrai Grist** (image Docker `gristlabs/grist`, vrai `grist-plugin-api.js`, `npm run test:real`) : chargement des deux widgets (politique de sécurité des pages), création des tables, création et publication du formulaire par le widget, dépôt de la fiche par la probe dans le Grist de la DSI (`POST /api/s/{clé}/tables/Depots/records`, l'écriture dans `Fiches` avec ce lien étant refusée), fiche sans aucune donnée, création des deux règles du compte (`rec.id > 0` accepté par Grist), collecte par l'API depuis le navigateur (CORS ouvert sur cette instance) et la probe listée dans la console.
+
+**Ce qui remonte tout seul (0.9, `npm run test:auto`)** : l'accès public (lecture ou écriture) et les suppressions vus sans clé par la console toutes les 5 minutes ; la table d'appairage et les adresses citées dans les règles, relues par le compte ; l'écoute en direct facultative (`npm run listen`) qui voit à la seconde qui change la structure ; le compte de service natif (`npm run service-account`). Voir [docs/pistes-acces.md](docs/pistes-acces.md).
 
 **Testé avec deux utilisateurs** (`npm run test:acl`) : le compte invité en lecteur ne lit aucune donnée (records, sql, download, csv, xlsx) mais lit la structure ; un document qui a déjà des règles de table fuyait, c'est corrigé. **Les personnes** ne sont pas lisibles par ce compte (limite de Grist) : la probe les lit avec la session du propriétaire, ou la personne les importe (voir le guide).
 

@@ -43,6 +43,18 @@ Il joue les actions de la probe sur un document contenant une ligne confidentiel
 
 Constats : sans la règle « voir les règles », le compte reçoit une liste de règles vide (200) ; un accès hérité de l'espace survit au retrait de l'accès au document ; les réponses à un document disparu distinguent corbeille, suppression et refus. Liste complète : [acces-constates.md](acces-constates.md).
 
+## L'essai de ce qui remonte tout seul (0.9)
+
+`npm run test:auto`, sur le même Grist que `test:acl` (port 8485), relancé avec `GRIST_ENABLE_SERVICE_ACCOUNTS=true` (comme le Grist de la DINUM). Les pages sont servies par l'essai lui-même (`test/csp-files.mjs`). Il vérifie dans le vrai Grist, avec le vrai `grist-plugin-api.js` :
+
+- la probe, ouverte par le propriétaire : « Activer l'inventaire » pose les deux règles **et** l'exception « colonne d'adresses » de la table d'appairage ; sur un document public en écriture, la probe le voit seule (appel anonyme) et l'affiche ;
+- la collecte avec la clé du compte : public en lecture et en écriture, adresses de la table d'appairage relues par le compte, adresses citées dans les formules, propriétaire d'un espace personnel, alertes ; aucune donnée dans les fiches ;
+- la console ouverte : elle repère d'elle-même, sans clé, un public retiré et un document supprimé ;
+- l'écoute en direct : auteur et heure d'un changement de structure, rechargement après un changement de règles, corbeille vue aussitôt, fiche relue, aucun événement pour une ligne de données ;
+- un compte de service natif créé par `console/service-account.mjs`, invité en lecteur et aveuglé.
+
+Bruit attendu : la vérification anonyme fait apparaître dans la console du navigateur des lignes « Failed to load resource … 403 » (documents non publics). Ce ne sont pas des erreurs de la page ; les essais les ignorent.
+
 ## Constats de l'essai réel
 
 - Le script `grist-plugin-api.js` appelle `eval` et pose des styles en ligne : les deux pages de widget autorisent `'unsafe-eval'` et `'unsafe-inline'` (styles).

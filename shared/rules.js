@@ -104,6 +104,13 @@ export function urlIsUnpinned(url) {
 
 const DAY = 24 * 3600 * 1000;
 
+// Le niveau du public d'un document : la liste des personnes (probe, import) passe avant la vérification anonyme ; « private » ou une vérification ratée ne disent rien.
+export function publicRoleOf(fiche) {
+  if (fiche?.access?.publicRole) return fiche.access.publicRole;
+  if (fiche?.access && !fiche.publicAccess) return null;
+  return fiche?.publicAccess?.state === 'public' ? fiche.publicAccess.role || 'viewers' : null;
+}
+
 export function evaluate(fiche, policyIn, now = Date.now(), currentPolicyHash = null) {
   const policy = mergePolicy(policyIn);
   const alerts = [];
@@ -129,11 +136,13 @@ export function evaluate(fiche, policyIn, now = Date.now(), currentPolicyHash = 
   }
 
   const access = fiche.access;
+  // Le public : par la liste des personnes quand on l'a, sinon par la vérification anonyme (la console et la probe la font sans clé).
+  const pub = publicRoleOf(fiche);
+  if (pub && on('public-link')) {
+    const strong = pub === 'editors' || pub === 'owners';
+    alerts.push({ rule: 'public-link', severity: strong ? 'critical' : policy.rules['public-link'].severity, docId: fiche.docId, params: { role: pub } });
+  }
   if (access) {
-    if (access.publicRole && on('public-link')) {
-      const strong = access.publicRole === 'editors' || access.publicRole === 'owners';
-      alerts.push({ rule: 'public-link', severity: strong ? 'critical' : policy.rules['public-link'].severity, docId: fiche.docId, params: { role: access.publicRole } });
-    }
     if (on('external-guest') && policy.internalEmailDomains?.length) {
       const dsi = (policy.dsiAccountEmail || '').toLowerCase();
       for (const u of access.users) {
@@ -149,11 +158,12 @@ export function evaluate(fiche, policyIn, now = Date.now(), currentPolicyHash = 
   if (on('external-guest') && policy.internalEmailDomains?.length) {
     const dsi = (policy.dsiAccountEmail || '').toLowerCase();
     const known = new Set((fiche.access?.users || []).map(u => u.email));
-    for (const source of fiche.attributeUsers || []) {
-      for (const email of source.emails || []) {
-        if (email === dsi || known.has(email)) continue;
-        if (!emailIsInternal(email, policy.internalEmailDomains)) push('external-guest', { email, role: 'rule' });
-      }
+    const named = new Set();
+    for (const source of fiche.attributeUsers || []) for (const email of source.emails || []) named.add(email);
+    for (const email of fiche.ruleEmails || []) named.add(email);
+    for (const email of named) {
+      if (email === dsi || known.has(email)) continue;
+      if (!emailIsInternal(email, policy.internalEmailDomains)) push('external-guest', { email, role: 'rule' });
     }
   }
 

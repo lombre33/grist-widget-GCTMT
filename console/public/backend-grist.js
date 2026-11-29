@@ -3,7 +3,8 @@
 // `grist` est injecté (le vrai objet, ou un faux dans les essais).
 import { buildSnapshot, cleanProbeFiche } from '../../shared/snapshot.js';
 import { mergePolicy, DEFAULT_POLICY } from '../../shared/rules.js';
-import { collectAll, makeApiFetch, diagnoseConnection } from '../collect.mjs';
+import { goneStatus } from '../../shared/tracking.js';
+import { collectAll, collectDoc, makeApiFetch, makeAnonFetch, checkPublic, diagnoseConnection } from '../collect.mjs';
 import { makeDemoFetch } from '../demo.mjs';
 
 // Les tables du document. Tout est du texte : la fiche est un JSON, lisible et corrigeable à la main.
@@ -16,6 +17,11 @@ export const SCHEMA = {
   Alertes: ['Cle', 'VueLe', 'Ignoree'],
   Reglages: ['Cle', 'Valeur'],
 };
+
+// Table facultative, créée par l'écoute en direct (console/listener.mjs) : les changements de structure vus à la seconde, avec leur auteur. Jamais de valeur de cellule.
+export const EVENTS_TABLE = 'Evenements';
+export const EVENTS_COLUMNS = ['DocId', 'Le', 'Type', 'Auteur', 'Detail'];
+const EVENTS_SHOWN = 400;
 
 const parse = (text, fallback = null) => { try { return JSON.parse(text); } catch { return fallback; } };
 
@@ -54,6 +60,7 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
 
   async function load() {
     const t = await readAll();
+    const events = await table(EVENTS_TABLE);
     const missing = Object.keys(SCHEMA).filter(k => !t[k]);
     const settings = settingsOf(t.Reglages);
     const policy = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
@@ -73,6 +80,13 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
         (entries[fiche.docId] ||= {})[r.Source === 'console' ? 'console' : 'probe'] = fiche;
       } catch { /* fiche invalide : ignorée */ }
     }
+    // Les événements de l'écoute en direct : les plus récents, rattachés à leur document.
+    const recent = (events || []).slice().sort((a, b) => String(b.Le).localeCompare(String(a.Le))).slice(0, EVENTS_SHOWN);
+    for (const e of recent) {
+      const entry = entries[e.DocId];
+      if (!entry) continue;
+      (entry.events ||= []).push({ at: e.Le, type: e.Type, by: e.Auteur || '', detail: e.Detail || '' });
+    }
     const snap = buildSnapshot({ entries, policy, acked });
     if (snap.added.length && !missing.length) {
       const now = new Date().toISOString();
@@ -88,7 +102,14 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       legacyForms: missing.length ? [] : (await legacyForms()).map(r => r.id),
       probeCount: new Set(Object.keys(entries).filter(id => entries[id].probe)).size,
       setup: { missing }, settings, lastCollectInfo: lastInfo, loadedAt: new Date().toISOString(),
+      listening: Boolean(events), lastPublicCheck: parse(settings.lastPublicCheck, null),
     };
+  }
+
+  // Les fiches « console » : une par document, avec la ligne où elle est rangée.
+  async function consoleFiches() {
+    const t = await readAll();
+    return { t, rows: (t.Fiches || []).filter(r => r.Source === 'console').map(r => ({ row: r, fiche: parse(r.Fiche) })).filter(x => x.fiche?.docId) };
   }
 
   return {
@@ -161,6 +182,67 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       if (row) await apply([['UpdateRecord', 'Alertes', row.id, { Ignoree: ignored ? '1' : '' }]]);
       return load();
     },
+    // La vérification anonyme de l'accès public, sans clé : possible depuis le navigateur (Grist répond aux appels anonymes de tous les sites).
+    // Pour chaque document suivi : son niveau public (lecture, écriture) et sa suppression définitive (404). Seuls les changements sont écrits.
+    // Un document privé mis à la corbeille rend encore 403 : la corbeille reste vue par la collecte.
+    async checkPublicAll({ now = new Date().toISOString() } = {}) {
+      const { t, rows } = await consoleFiches();
+      const s = settingsOf(t.Reglages);
+      if (!s.gristUrl || s.gristUrl === 'demo' || !rows.length) return { checked: 0, changed: 0 };
+      const anonFetch = makeAnonFetch({ baseUrl: s.gristUrl, fetchFn });
+      const actions = [];
+      let checked = 0;
+      for (const { row, fiche } of rows) {
+        if (fiche.gone && fiche.gone.status !== 'seen') continue;
+        const pub = await checkPublic(anonFetch, { docId: fiche.docId, orgDomain: fiche.orgDomain }, now);
+        if (!pub || pub.state === 'unknown') continue;
+        checked++;
+        const before = fiche.publicAccess || {};
+        const next = { ...fiche, publicAccess: pub };
+        // 404 sans clé : le document n'existe plus (ou, public, il est à la corbeille). La collecte suivante dira lequel.
+        if (pub.state === 'gone') next.gone = { status: fiche.publicAccess?.state === 'public' ? 'missing' : 'deleted', since: now, checkedAt: now, via: 'anonymous' };
+        if (before.state === pub.state && before.role === pub.role && pub.state !== 'gone') continue;
+        actions.push(['UpdateRecord', 'Fiches', row.id, { Fiche: JSON.stringify(next) }]);
+      }
+      if (actions.length) await apply(actions);
+      await upsertKeyed('Reglages', 'lastPublicCheck', 'Valeur', JSON.stringify({ at: now, checked, changed: actions.length }), t.Reglages);
+      return { checked, changed: actions.length };
+    },
+    // La collecte d'un seul document (l'écoute en direct l'appelle après un changement de structure ou une déconnexion).
+    async collectOne(docId, { apiKey } = {}) {
+      const { t, rows } = await consoleFiches();
+      const s = settingsOf(t.Reglages);
+      if (!s.gristUrl || !apiKey) throw new Error('config');
+      const fetchJson = makeApiFetch({ baseUrl: s.gristUrl, apiKey, fetchFn });
+      const anonFetch = makeAnonFetch({ baseUrl: s.gristUrl, fetchFn });
+      const known = rows.find(x => x.fiche.docId === docId);
+      const prefix = known?.fiche.orgDomain ? `/o/${encodeURIComponent(known.fiche.orgDomain)}` : '';
+      const now = new Date().toISOString();
+      let doc;
+      try { doc = await fetchJson(`${prefix}/api/docs/${encodeURIComponent(docId)}`); } catch (error) {
+        if (error.network || !known) throw error;
+        // Comme la collecte : c'est la réponse de /states qui distingue la corbeille (« Document is deleted ») de la suppression.
+        let stateError = error;
+        try { await fetchJson(`${prefix}/api/docs/${encodeURIComponent(docId)}/states`); stateError = null; } catch (e) { stateError = e; }
+        if (!stateError || stateError.network) throw error;
+        const status = goneStatus(stateError);
+        const old = known.fiche;
+        await apply([['UpdateRecord', 'Fiches', known.row.id, { Fiche: JSON.stringify({ ...old, gone: { status, since: old.gone?.status === status ? old.gone.since : now, checkedAt: now } }) }]]);
+        return { docId, gone: status };
+      }
+      const accountEmail = await fetchJson('/api/profile/user').then(u => u?.email || null).catch(() => null);
+      const org = doc.workspace?.org || {};
+      const fiche = await collectDoc(fetchJson, { doc, workspace: doc.workspace || {}, org, gristUrl: s.gristUrl, accountEmail, anonFetch });
+      const value = { RecuLe: now, Fiche: JSON.stringify(fiche) };
+      await apply(known ? [['UpdateRecord', 'Fiches', known.row.id, value]] : bulkAdd('Fiches', [{ DocId: docId, Source: 'console', ...value }]));
+      return { docId, fiche };
+    },
+    // Ajoute des événements de l'écoute en direct (crée la table au premier).
+    async addEvents(list) {
+      if (!list?.length) return;
+      if (!(await table(EVENTS_TABLE))) await apply([['AddTable', EVENTS_TABLE, EVENTS_COLUMNS.map(id => ({ id, type: 'Text' }))]]);
+      await apply([['BulkAddRecord', EVENTS_TABLE, list.map(() => null), Object.fromEntries(EVENTS_COLUMNS.map(c => [c, list.map(e => String(e[c] ?? ''))]))]]);
+    },
     // Essaie l'adresse et la clé saisies (pas encore enregistrées) et dit ce qui bloque.
     async testConnection({ gristUrl, apiKey }) {
       return diagnoseConnection(makeApiFetch({ baseUrl: gristUrl, apiKey, fetchFn }));
@@ -178,8 +260,9 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       const base = await load();
       const consoleRows = (t.Fiches || []).filter(r => r.Source === 'console');
       const known = consoleRows.map(r => { const f = parse(r.Fiche, {}); return { docId: r.DocId, orgDomain: f.orgDomain || null }; });
+      const anonFetch = s.gristUrl === 'demo' ? null : makeAnonFetch({ baseUrl: s.gristUrl, fetchFn });
       const result = await collectAll(fetchJson, {
-        known,
+        known, anonFetch,
         gristUrl: s.gristUrl === 'demo' ? 'https://grist.exemple.fr' : s.gristUrl, policy,
         onProgress: (done, total) => onChange?.({ ...base, collecting: true, progress: { done, total } }),
       });

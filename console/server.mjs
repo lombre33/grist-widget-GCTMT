@@ -9,7 +9,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectAll, makeApiFetch } from './collect.mjs';
+import { collectAll, makeApiFetch, makeAnonFetch } from './collect.mjs';
 import { makeDemoFetch } from './demo.mjs';
 import { evaluate, mergePolicy, DEFAULT_POLICY, RULE_IDS, SEVERITIES } from '../shared/rules.js';
 import { cleanProbeFiche, mergedFiche as mergeEntry, buildSnapshot } from '../shared/snapshot.js';
@@ -63,6 +63,7 @@ async function runCollect() {
     const fetchJson = DEMO ? makeDemoFetch() : makeApiFetch({ baseUrl: GRIST_URL, apiKey: API_KEY });
     const result = await collectAll(fetchJson, {
       gristUrl: GRIST_URL || 'https://grist.exemple.fr',
+      anonFetch: DEMO || !GRIST_URL ? null : makeAnonFetch({ baseUrl: GRIST_URL }),
       policy: await getPolicy(),
       onProgress: (done, total) => { state.progress = { done, total }; },
       known: Object.entries(state.docs).filter(([, e]) => e.console).map(([docId, e]) => ({ docId, orgDomain: e.console.orgDomain || null })),

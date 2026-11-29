@@ -1,11 +1,11 @@
-# Exemple : lancer le collecteur chaque nuit avec GitHub Actions (à copier dans .github/workflows/ d'un dépôt PRIVÉ de la DSI).
+# Exemple : lancer le collecteur toutes les heures avec GitHub Actions (à copier dans .github/workflows/ d'un dépôt PRIVÉ de la DSI).
 # Attention : les métadonnées des documents (noms, widgets, règles) transitent par les serveurs de GitHub. Si ce n'est pas acceptable,
 # lancez le même `npm run collect` depuis un cron sur une machine de la DSI.
 # Secrets à créer dans le dépôt : DSI_DOC_KEY (clé API qui peut écrire dans le document de la DSI), GRIST_SERVICE_KEY (clé API du compte de service)
 # et DSI_DOC_URL (adresse de ce document).
 name: Collecte Ground Control
 on:
-  schedule: [{ cron: '17 2 * * *' }]
+  schedule: [{ cron: '17 * * * *' }]   # toutes les heures (GitHub peut décaler de quelques minutes)
   workflow_dispatch: {}
 jobs:
   collecte:

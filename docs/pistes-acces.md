@@ -1,5 +1,9 @@
 # Pistes pour récupérer ce qu'on ne voit pas encore
 
+> **Intégré en 0.9** (29/11/2026) : vérification anonyme du public et des suppressions (console toutes les 5 minutes, probe, collecte), table d'appairage et adresses citées lues par le compte, exception « colonne d'adresses » posée par la probe, propriétaire d'un espace personnel, écoute en direct (`npm run listen`), compte de service natif (`npm run service-account`), collecte horaire. Essai réel : `npm run test:auto` (voir [tests.md](tests.md)).
+>
+> Constats nouveaux pendant l'intégration : un document **privé** mis à la corbeille rend encore 403 à l'anonyme (seul un 404 dit « supprimé ») ; un **changement de règles** n'arrive pas comme un message au compte en écoute : Grist recharge le document (on le note sans auteur et on relit la fiche) ; les widgets proposés par le Grist de la DINUM sont servis depuis `betagouv.github.io`, `gristgouv.github.io` et `grist-plugin.opendatateam.fr`, aucun sous `numerique.gouv.fr` : la lecture des personnes par la session reste dépendante de la DINUM.
+
 Exploration du 29/11/2026, en partant de [acces-constates.md](acces-constates.md). Contraintes gardées : compte de service **lecteur**, **aucune donnée lue**, consignes S1 à S9.
 
 Comment c'est vérifié :

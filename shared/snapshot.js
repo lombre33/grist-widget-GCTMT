@@ -4,7 +4,7 @@ import { evaluate } from './rules.js';
 import { policyHash } from './policy-url.js';
 
 // Les champs qu'une probe a le droit de déposer : tout le reste est écarté, pour qu'aucune donnée ne passe par ce canal.
-export const PROBE_FIELDS = Object.freeze(['version', 'docId', 'name', 'collectedAt', 'collectedBy', 'tables', 'pages', 'widgets', 'access', 'acl', 'shares', 'webhooks', 'attributeUsers', 'lastAction', 'lastActionAt', 'lastActionFirst', 'updatedAt', 'missing', 'errors', 'viewerRole', 'probeVersion', 'policyHash']);
+export const PROBE_FIELDS = Object.freeze(['version', 'docId', 'name', 'collectedAt', 'collectedBy', 'tables', 'pages', 'widgets', 'access', 'acl', 'shares', 'webhooks', 'attributeUsers', 'ruleEmails', 'publicAccess', 'lastAction', 'lastActionAt', 'lastActionFirst', 'updatedAt', 'missing', 'errors', 'viewerRole', 'probeVersion', 'policyHash']);
 
 export function cleanProbeFiche(f) {
   if (!f || typeof f !== 'object' || typeof f.docId !== 'string' || !f.docId || f.docId.length > 64) throw Object.assign(new Error('fiche invalide'), { status: 400 });
@@ -14,11 +14,15 @@ export function cleanProbeFiche(f) {
 // Pour un document, on préfère la fiche de la console (le compte de service voit le nom, l'espace, la date) et on la complète avec celle de la probe (sa date de dernière action, ce que le compte n'a pas pu lire).
 export function mergedFiche(entry) {
   if (!entry) return null;
-  const { console: c, probe: p } = entry;
-  if (!c) return p ? { ...p, source: 'probe' } : null;
-  if (!p) return { ...c, source: 'console' };
-  const out = { ...c, source: 'console+probe' };
-  for (const key of ['widgets', 'access', 'acl', 'shares', 'tables', 'pages', 'attributeUsers']) if (out[key] == null && p[key] != null) out[key] = p[key];
+  const { console: c, probe: p, events } = entry;
+  // Les événements de l'écoute en direct (table Evenements), du plus récent au plus ancien.
+  const withEvents = f => (events?.length ? { ...f, events } : f);
+  if (!c) return p ? withEvents({ ...p, source: 'probe' }) : null;
+  if (!p) return withEvents({ ...c, source: 'console' });
+  const out = withEvents({ ...c, source: 'console+probe' });
+  for (const key of ['widgets', 'access', 'acl', 'shares', 'tables', 'pages', 'attributeUsers', 'ruleEmails']) if (out[key] == null && p[key] != null) out[key] = p[key];
+  // Le niveau du public : la vérification la plus récente, qu'elle vienne de la console ou de la probe.
+  if (p.publicAccess?.checkedAt && (!out.publicAccess?.checkedAt || p.publicAccess.checkedAt > out.publicAccess.checkedAt)) out.publicAccess = p.publicAccess;
   out.probe = { collectedAt: p.collectedAt, lastAction: p.lastAction, lastActionAt: p.lastActionAt || null, collectedBy: p.collectedBy, probeVersion: p.probeVersion || null, policyHash: p.policyHash || null };
   out.lastActionAt = p.lastActionAt || null;
   if (out.missing?.length) out.missing = out.missing.filter(k => out[k] == null);

@@ -1,6 +1,6 @@
 // La collecte de la probe : lit les tables de métadonnées par grist-plugin-api et les routes REST du document avec le jeton du widget.
 // `grist` est injecté (le vrai objet en production, un faux dans les essais). Aucune table de données n'est lue.
-import { emailsFromColumn, buildFiche, columnsToRecords, widgetsFromSections, accessFromDocAccess, aclFromTables, sharesFromTable } from '../shared/fiche.js';
+import { emailsFromColumn, emailsFromRules, publicFromAnonymous, buildFiche, columnsToRecords, widgetsFromSections, accessFromDocAccess, aclFromTables, sharesFromTable } from '../shared/fiche.js';
 
 import { PROBE_VERSION } from '../shared/tracking.js';
 
@@ -76,7 +76,16 @@ export function parseAccessImport(text, now = new Date()) {
   return { ...accessFromDocAccess(body), via: 'import', importedAt: now.toISOString() };
 }
 
-export async function collect({ grist, fetchFn = fetch, now = () => new Date(), imported = null, trySession = true, readAttributes = true }) {
+// Le niveau du public, vu comme un visiteur anonyme : la fiche du document sans jeton ni cookie (l'adresse de l'API du widget, sans « auth »).
+export async function readPublicAccess(fetchFn, base, nowIso) {
+  if (!base) return null;
+  try {
+    const res = await fetchFn(base, { credentials: 'omit', headers: { Accept: 'application/json' } });
+    return publicFromAnonymous(res.status, res.ok ? await res.json().catch(() => null) : null, nowIso);
+  } catch (error) { return null; }
+}
+
+export async function collect({ grist, fetchFn = fetch, now = () => new Date(), imported = null, trySession = true, readAttributes = true, accountEmail = null }) {
   const errors = [];
   const table = name => grist.docApi.fetchTable(name).then(columnsToRecords);
   const table0 = name => grist.docApi.fetchTable(name);
@@ -94,7 +103,7 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date(), 
     attempt(errors, 'shares', () => table('_grist_Shares')),
   ]);
 
-  let access = null, accessError = null, owner = false, states = null, webhooks = null, snapshotAt = null;
+  let access = null, accessError = null, owner = false, states = null, webhooks = null, snapshotAt = null, publicAccess = null;
   if (token) {
     // usersForViewAs est refusé au jeton d'un widget sur Grist (403, constaté) : on ne l'appelle pas ; voir readAccessBySession.
     // Être propriétaire se voit autrement : /webhooks est réservé aux propriétaires et accepte le jeton.
@@ -107,6 +116,7 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date(), 
     // La date de la dernière sauvegarde du document (sans stockage externe, l'instantané « current » en donne la date).
     const snaps = await attempt([], 'snapshots', () => rest(fetchFn, base, token.token, '/snapshots'));
     snapshotAt = (snaps?.snapshots || []).find(x => x.snapshotId === 'current')?.lastModified || null;
+    publicAccess = await readPublicAccess(fetchFn, base, now().toISOString());
   }
 
   if (!access && imported?.users) access = imported;
@@ -140,6 +150,8 @@ export async function collect({ grist, fetchFn = fetch, now = () => new Date(), 
     shares: shares ? sharesFromTable(shares) : null,
     lastAction: states?.states?.[0] ? { n: states.states[0].n, h: states.states[0].h } : null,
     attributeUsers,
+    ruleEmails: rules ? emailsFromRules(rules, [accountEmail]) : null,
+    publicAccess,
     webhooks: webhooks ? (Array.isArray(webhooks.webhooks) ? webhooks.webhooks : []).map(w => ({ url: w.fields?.url || '', table: w.fields?.tableId || '', enabled: w.fields?.enabled !== false })) : null,
     collectedAt: now().toISOString(),
     collectedBy: 'probe',

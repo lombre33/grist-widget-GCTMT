@@ -1,6 +1,6 @@
 // Essai réel n°3 : le suivi en temps réel. Un vrai Grist à deux utilisateurs (propriétaire + compte d'inventaire), la vraie collecte par l'API avec la clé du compte,
 // puis on casse le suivi de toutes les façons possibles et on vérifie ce que la console en dit, dans le vrai widget (vrai grist-plugin-api.js), sans recharger la page.
-// Prérequis : le Grist à authentification par en-tête de test/real-acl.mjs (port 8485) et le serveur de fichiers (DEMO=1 PROBE_SECRET=x PORT=8787 node console/server.mjs).
+// Prérequis : le Grist à authentification par en-tête de test/real-acl.mjs (port 8485). Les pages sont servies par l'essai (test/csp-files.mjs).
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { planBlindRules } from '../probe/acl.js';
@@ -11,7 +11,10 @@ import { policyHash } from '../shared/policy-url.js';
 import { mergePolicy } from '../shared/rules.js';
 
 const GRIST = process.env.GRIST_FA || 'http://localhost:8485';
-const FILES = process.env.GC_URL || 'http://localhost:8787';
+// Les pages, avec leur politique de sécurité (la console appelle le Grist d'essai sans clé : il faut son origine dans connect-src).
+const { serveFiles } = await import('./csp-files.mjs');
+const filesServer = process.env.GC_URL ? null : await serveFiles({ port: Number(process.env.FILES_PORT || 8790), gristOrigin: new URL(GRIST).origin });
+const FILES = process.env.GC_URL || filesServer.url;
 const OWNER = 'owner@test.gouv.fr', SERVICE = 'inventaire@test.gouv.fr';
 const step = msg => console.log(`✓ ${msg}`);
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -113,7 +116,7 @@ await ctx.route('https://docs.getgrist.com/grist-plugin-api.js', r => r.fulfill(
 const problems = [];
 const page = await ctx.newPage();
 page.on('pageerror', e => problems.push(`pageerror: ${e.message}`));
-page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource.*(404|401)/.test(m.text())) problems.push(`console: ${m.text().slice(0, 160)}`); });
+page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource.*(404|401|403)/.test(m.text())) problems.push(`console: ${m.text().slice(0, 160)}`); });
 await page.addInitScript(() => { try { localStorage.setItem('gc_lang', 'fr'); } catch {} });
 await page.goto(`${GRIST}/o/${org.domain}/doc/${dsiId}/p/${consoleView}`);
 await page.waitForTimeout(2000); await page.keyboard.press('Escape');
@@ -189,5 +192,5 @@ assert.equal(state(third, docs.trash).state, 'ok');
 step('document restauré : de nouveau suivi à la collecte suivante');
 
 console.log(problems.length ? `\nProblèmes dans la console du navigateur :\n${problems.join('\n')}` : '\nAucune erreur dans la console du navigateur.');
-await browser.close();
+await browser.close(); filesServer?.close();
 assert.deepEqual(problems, []);

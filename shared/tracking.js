@@ -8,7 +8,7 @@
 import { probeUrl } from './fiche.js';
 
 // La version de la probe servie par ce dépôt. Une probe qui dépose une version plus ancienne tourne d'une copie figée ou d'un cache.
-export const PROBE_VERSION = '0.8.0';
+export const PROBE_VERSION = '0.9.0';
 
 const DAY = 24 * 3600 * 1000;
 const HOUR = 3600 * 1000;

@@ -10,7 +10,7 @@ import { decodePolicy, policyHash } from '../shared/policy-url.js';
 import { STRINGS } from './strings.js';
 import { collect, parseAccessImport, dateLastAction } from './collect.js';
 import { createPersist, expectedAfterWrite, ficheHash, depotFields } from './persist.js';
-import { blindRulesStatus, planBlindRules, validAccountEmail } from './acl.js';
+import { blindRulesStatus, planBlindRules, planEmailRulesRemoval, validAccountEmail } from './acl.js';
 
 Theme.init({ storageKey: 'gc_theme' });
 I18n.add(STRINGS);
@@ -66,7 +66,7 @@ async function run() {
   try {
     if (!window.grist?.docApi) throw new Error(t('p.error.api'));
     S.persisted ??= await persist.read();
-    const { fiche, owner, snapshotAt, raw, base, accessError } = await collect({ grist: window.grist, imported: S.sessionAccess || S.persisted?.access || null, trySession: S.trySession !== false, readAttributes: !S.persisted?.noAttributes });
+    const { fiche, owner, snapshotAt, raw, base, accessError } = await collect({ grist: window.grist, imported: S.sessionAccess || S.persisted?.access || null, trySession: S.trySession !== false, readAttributes: !S.persisted?.noAttributes, accountEmail: accountEmail() || null });
     // Un seul essai par chargement : un refus (autre site, cookie non envoyé) s'afficherait en erreur dans la console du navigateur à chaque actualisation.
     if (fiche.access?.via === 'session') S.sessionAccess = fiche.access;
     S.trySession = false; S.accessError = fiche.access?.via === 'session' ? null : accessError; S.base = base;
@@ -165,10 +165,23 @@ async function importAccess(text) {
   await run();
 }
 
+// Décocher retire aussi l'exception qui laissait le compte relire la colonne d'adresses (propriétaire seulement).
 async function toggleAttributes(on) {
   S.persisted ??= {}; S.persisted.noAttributes = !on; S.dirty = true;
   await persist.write(S.persisted); S.dirty = false; S.silentNext = true;
+  if (!on && S.owner && validAccountEmail(accountEmail())) {
+    try {
+      const actions = planEmailRulesRemoval(S.raw?.resources || [], S.raw?.rules || [], accountEmail());
+      if (actions.length) await window.grist.docApi.applyUserActions(actions);
+    } catch (e) { S.error = t('p.error.install', { reason: e.message || String(e) }); }
+  }
   await run();
+}
+
+// Les colonnes d'adresses que le compte pourra relire seul à chaque collecte : celles de la table d'appairage où la probe a trouvé des adresses, si la lecture est permise ici.
+function emailColumns() {
+  if (S.persisted?.noAttributes) return [];
+  return (S.fiche?.attributeUsers || []).filter(a => a.emails?.length).map(a => ({ tableId: a.table, colId: a.column }));
 }
 
 async function retrySession() { S.trySession = true; S.sessionAccess = null; await run(); }
@@ -189,7 +202,7 @@ async function installRules() {
   const email = accountEmail();
   S.busy = true; S.error = null; render();
   try {
-    const { actions } = planBlindRules(S.raw?.resources || [], S.raw?.rules || [], email);
+    const { actions } = planBlindRules(S.raw?.resources || [], S.raw?.rules || [], email, { emailColumns: emailColumns() });
     if (actions.length) await window.grist.docApi.applyUserActions(actions);
     S.silentNext = true; // nos propres actions ne comptent pas comme une activité du document
   } catch (e) {
@@ -197,6 +210,19 @@ async function installRules() {
     S.busy = false; render(); return;
   }
   await run();
+}
+
+// L'exception « colonne d'adresses » pour le compte : en place, ou à poser (bouton, propriétaire seulement, une fois les deux règles posées).
+function attrAccountState() {
+  const email = accountEmail();
+  const wanted = emailColumns();
+  if (!wanted.length || !validAccountEmail(email) || !S.raw?.rules) return null;
+  const status = blindRulesStatus(S.raw.resources || [], S.raw.rules, email);
+  const missing = wanted.filter(c => !status.emailColumns.some(x => x.tableId === c.tableId && x.colId === c.colId));
+  if (!missing.length) return h('p', { class: 'help' }, icon('check', { size: 14 }), ' ', t('p.attr.account.done'));
+  if (!S.owner || !status.complete) return h('p', { class: 'help' }, t('p.attr.account.later'));
+  return h('div', { class: 'p-actions' }, h('p', { class: 'help' }, t('p.attr.account.help')),
+    h('button', { class: 'btn btn-sm', disabled: S.busy, on: { click: installRules } }, icon('wand', { size: 14 }), t('p.attr.account.do')));
 }
 
 function installState() {
@@ -301,7 +327,8 @@ function renderSetup() {
     out.push(h('section', { class: 'p-name' },
       h('label', { class: 'p-switch' }, h('input', { type: 'checkbox', checked: on, disabled: S.busy, on: { change: e => toggleAttributes(e.target.checked) } }), ' ', t('p.attr.label')),
       h('p', { class: 'help' }, t('p.attr.help', { tables: attrs.map(a => `${a.tableId} (${a.lookupColId})`).join(', ') })),
-      on && S.fiche.attributeUsers ? h('p', { class: 'help' }, S.fiche.attributeUsers.map(a => t('p.attr.read', { n: a.emails.length, table: a.table })).join(' ')) : null));
+      on && S.fiche.attributeUsers ? h('p', { class: 'help' }, S.fiche.attributeUsers.map(a => t('p.attr.read', { n: a.emails.length, table: a.table })).join(' ')) : null,
+      on ? attrAccountState() : null));
   }
 
   // Les personnes : lues par la session de la personne si le navigateur l'envoie, sinon importées à la main.

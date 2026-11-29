@@ -5,7 +5,7 @@ import { Theme } from '../../kit/js/theme.js';
 import { icon } from '../../shared/icons.js';
 import { RULE_STRINGS, alertText } from '../../shared/rules-i18n.js';
 import { STRINGS } from './strings.js';
-import { RULE_IDS, SEVERITIES, hostMatches, countBySeverity } from '../../shared/rules.js';
+import { RULE_IDS, SEVERITIES, hostMatches, countBySeverity, publicRoleOf } from '../../shared/rules.js';
 import { encodePolicy, policyHash } from '../../shared/policy-url.js';
 import { probeUrl } from '../../shared/fiche.js';
 import { tracking, TRACKING_TONE } from '../../shared/tracking.js';
@@ -70,7 +70,7 @@ const hasName = f => Boolean(f.name) && f.name !== f.docId;
 const docName = f => (hasName(f) ? f.name : t('docs.unnamed', { id: String(f.docId).slice(0, 6) }));
 const isProbe = w => Boolean(w.probe || (w.url && probeUrl(w.url)));
 const cleanUrl = w => (isProbe(w) ? (probeUrl(w.url) || w.url) : w.url);
-const publicRole = f => f.access?.publicRole || null;
+const publicRole = f => publicRoleOf(f);
 const fullWidgets = f => (f.widgets || []).filter(w => !isProbe(w) && w.access === 'full');
 const isInactive = f => f.updatedAt && daysSince(f.updatedAt) > S.data.policy.maxInactiveDays;
 // Le suivi du document (shared/tracking.js) : un seul état, du plus grave au plus calme.
@@ -429,7 +429,10 @@ function renderProbes(view) {
     h('h1', {}, t('probes.title')),
     h('p', { class: 'sub' }, t('probes.sub')),
     // Le suivi d'abord (ce que la DSI regarde chaque jour), les réglages ensuite.
-    ...(d.docs.length ? [h('p', { class: 'muted note' }, icon('info', { size: 14 }), ' ', t(MODE === 'grist' ? 'track.liveGrist' : 'track.liveHttp')), ...sections] : []),
+    ...(d.docs.length ? [h('p', { class: 'muted note' }, icon('info', { size: 14 }), ' ', t(MODE === 'grist' ? 'track.liveGrist' : 'track.liveHttp')),
+      MODE === 'grist' && d.lastPublicCheck?.at ? h('p', { class: 'muted note' }, icon('globe', { size: 14 }), ' ', t('track.publicCheck', { date: fmtDate(d.lastPublicCheck.at), n: d.lastPublicCheck.checked })) : null,
+      MODE === 'grist' ? h('p', { class: 'muted note' }, icon('eye', { size: 14 }), ' ', t(d.listening ? 'track.listening' : 'track.notListening')) : null,
+      ...sections] : []),
     ...(MODE === 'grist' ? gristSetupSections(d) : []),
     h('section', { class: 'section' }, h('h2', {}, t('probes.steps')),
       h('div', { class: 'card' },
@@ -522,15 +525,24 @@ function renderDrawer() {
       f.lastAction || f.lastActionAt ? [h('dt', {}, t('detail.lastAction')), h('dd', {}, f.lastActionAt ? fmtDate(f.lastActionAt) : `n° ${f.lastAction.n}`)] : null,
       h('dt', {}, 'Probe'), h('dd', probeSeen ? {} : { class: 'muted' }, probeSeen ? fmtDate(probeSeen) : t('detail.noProbe')),
       f.errors?.length ? [h('dt', {}, t('detail.unreadable')), h('dd', {}, t('detail.errors', { parts: [...new Set(f.errors.map(e => e.part))].join(', ') }))] : null),
-  ];
+    // L'écoute en direct (console/listener.mjs) : qui a changé la structure, à la seconde. Les changements de données ne sont pas transmis au compte.
+    f.events?.length ? [h('h3', { class: 'drawer-h' }, t('drawer.eventsTitle')), h('p', { class: 'muted note' }, t('drawer.eventsHelp')),
+      ...f.events.slice(0, 12).map(e => h('div', { class: 'irow' }, h('span', { class: 'irow-main' }, h('strong', {}, t(`event.${e.type}`) === `event.${e.type}` ? e.type : t(`event.${e.type}`)), e.detail ? h('span', { class: 'irow-sub' }, e.detail) : null),
+        e.by ? h('span', { class: 'irow-note' }, e.by) : null, h('span', { class: 'irow-note nowrap' }, fmtDate(e.at))))] : null,
+  ].flat();
 
   // --- Accès
   const attributeUsers = (f.attributeUsers || []).filter(a => a.emails?.length);
+  const ruleEmails = f.ruleEmails || [];
+  const pubCheck = f.publicAccess?.checkedAt && f.publicAccess.state !== 'unknown' ? f.publicAccess : null;
   const access = [
     h('p', { class: 'muted note' }, t('drawer.accessHelp')),
+    // Le public d'abord : il se voit sans la liste des personnes (appel anonyme de la console ou de la probe).
+    pub ? h('div', { class: `irow ${pub === 'editors' || pub === 'owners' ? 'irow-critical' : 'irow-warn'}` }, h('span', { class: 'irow-main' }, h('strong', {}, t('public.open', { role: t(`role.${pub}`) })), h('span', { class: 'irow-sub' }, t(pub === 'editors' || pub === 'owners' ? 'drawer.publicWrite' : 'drawer.publicRead'))), h('span', { class: `chip ${pub === 'editors' || pub === 'owners' ? 'chip-critical' : 'chip-warn'}` }, icon('globe', { size: 12 }), t('col.public'))) : null,
+    pubCheck ? h('p', { class: 'muted note' }, icon('globe', { size: 14 }), ' ', t(`drawer.publicCheck.${pubCheck.state}`, { date: fmtDate(pubCheck.checkedAt) })) : null,
+    f.personalOwner?.name ? h('p', { class: 'muted note' }, icon('user', { size: 14 }), ' ', t('drawer.personalOwner', { name: f.personalOwner.name })) : null,
     f.access?.via ? h('p', { class: 'muted note' }, f.access.via === 'import' ? t('drawer.accessVia.import', { date: fmtDate(f.access.importedAt) }) : t('drawer.accessVia.session')) : null,
     !f.access ? h('div', { class: 'callout' }, icon('lock', { size: 16 }), t('detail.noAccess')) : [
-      pub ? h('div', { class: 'irow irow-warn' }, h('span', { class: 'irow-main' }, h('strong', {}, t('public.open', { role: t(`role.${pub}`) }))), h('span', { class: 'chip chip-warn' }, icon('globe', { size: 12 }), t('col.public'))) : null,
       ...users.map(u => h('div', { class: 'irow' },
         h('span', { class: 'irow-main' }, h('strong', {}, u.name || u.email), u.name ? h('span', { class: 'irow-sub' }, u.email) : null),
         isExternal(u) ? h('span', { class: 'chip chip-warn' }, t('detail.external')) : null,
@@ -539,10 +551,15 @@ function renderDrawer() {
     ],
     // Les personnes que les règles d'accès désignent : la table d'appairage lue par la probe (colonne d'adresses seulement).
     attributeUsers.length ? [h('h3', { class: 'drawer-h' }, t('drawer.attrTitle')), h('p', { class: 'muted note' }, t('drawer.attrHelp')),
-      ...attributeUsers.map(a => [h('p', { class: 'irow-sub' }, t('drawer.attrFrom', { table: a.table, column: a.column, n: a.emails.length })),
+      ...attributeUsers.map(a => [h('p', { class: 'irow-sub' }, t('drawer.attrFrom', { table: a.table, column: a.column, n: a.emails.length }), ' · ', t(a.via === 'account' ? 'drawer.attrViaAccount' : 'drawer.attrViaProbe', { date: fmtDate(a.readAt) })),
         ...a.emails.map(email => h('div', { class: 'irow' }, h('span', { class: 'irow-main' }, h('strong', {}, email)),
           isExternal({ email }) ? h('span', { class: 'chip chip-warn' }, t('detail.external')) : null,
           (f.access?.users || []).some(u => u.email === email) ? h('span', { class: 'irow-note' }, t('drawer.attrAlsoShared')) : null))]).flat()] : null,
+    // Les adresses écrites en dur dans les formules des règles (lues par le compte grâce à la règle « voir les règles »).
+    ruleEmails.length ? [h('h3', { class: 'drawer-h' }, t('drawer.ruleEmailsTitle')), h('p', { class: 'muted note' }, t('drawer.ruleEmailsHelp')),
+      ...ruleEmails.map(email => h('div', { class: 'irow' }, h('span', { class: 'irow-main' }, h('strong', {}, email)),
+        isExternal({ email }) ? h('span', { class: 'chip chip-warn' }, t('detail.external')) : null,
+        (f.access?.users || []).some(u => u.email === email) ? h('span', { class: 'irow-note' }, t('drawer.attrAlsoShared')) : null))] : null,
   ].flat();
 
   // --- Widgets
@@ -602,7 +619,7 @@ function renderDrawer() {
       h('button', { class: 'btn btn-icon btn-sm btn-quiet', 'aria-label': t('detail.close'), on: { click: closeDrawer } }, icon('close'))),
     h('div', { class: 'tiles' },
       tile('access', t('drawer.tile.people'), f.access ? String(users.length) : '—', f.access ? t('drawer.owners', { n: owners }) : t('drawer.unread'), f.access && owners < 2 ? 'warn' : ''),
-      tile('access', t('drawer.tile.public'), pub ? t('drawer.open') : f.access ? t('drawer.no') : '—', pub ? t(`role.${pub}`) : f.access ? '' : t('drawer.unread'), pub ? 'danger' : ''),
+      tile('access', t('drawer.tile.public'), pub ? t('drawer.open') : f.access || f.publicAccess?.state === 'private' ? t('drawer.no') : '—', pub ? t(`role.${pub}`) : f.publicAccess?.state === 'private' ? t('drawer.checkedNoKey') : f.access ? '' : t('drawer.unread'), pub ? 'danger' : ''),
       tile('widgets', t('drawer.tile.widgets'), custom ? String(custom.length) : '—', custom ? (fullCount ? t('drawer.fullAccess', { n: fullCount }) : t('drawer.noFullAccess')) : t('drawer.unread'), fullCount || untrustedCount ? 'warn' : ''),
       tile('summary', t('drawer.tile.activity'), activityText(f.updatedAt), fmtDate(f.updatedAt))),
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, b]) => h('button', {
@@ -637,7 +654,7 @@ render();
 
 // Vue en temps réel : dans le document de la DSI, les fiches des probes arrivent par le formulaire et celles du collecteur par l'API.
 // On relit les tables toutes les 30 secondes (et au retour sur l'onglet) ; on ne redessine que si quelque chose a changé, et jamais pendant une saisie.
-const signature = d => JSON.stringify([d?.docs?.map(f => [f.docId, f.collectedAt, f.probe?.collectedAt, f.gone?.status]), d?.alerts?.map(a => [a.key, a.ignored]), d?.collectedAt, d?.setup?.missing]);
+const signature = d => JSON.stringify([d?.docs?.map(f => [f.docId, f.collectedAt, f.probe?.collectedAt, f.gone?.status, f.publicAccess?.state, f.publicAccess?.role, f.events?.[0]?.at]), d?.alerts?.map(a => [a.key, a.ignored]), d?.collectedAt, d?.setup?.missing]);
 const typing = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
 async function liveTick() {
   if (document.hidden || S.busy || S.data?.collecting || S.draft || typing()) return;
@@ -647,7 +664,18 @@ async function liveTick() {
   S.data = next;
   if (changed) render(); else renderTop();
 }
+// L'accès public et les suppressions se vérifient sans clé, depuis ce navigateur : toutes les 5 minutes (si une autre console ne vient pas de le faire).
+const PUBLIC_EVERY = 5 * 60 * 1000;
+async function publicTick() {
+  const d = S.data;
+  if (document.hidden || S.busy || d?.collecting || !d?.configured || d?.demo || d?.setup?.missing?.length || !backend.checkPublicAll) return;
+  const last = d.lastPublicCheck?.at ? Date.parse(d.lastPublicCheck.at) : 0;
+  if (Date.now() - last < PUBLIC_EVERY - 5000) return;
+  try { const r = await backend.checkPublicAll(); if (r.checked) await liveTick(); } catch { /* réseau : on réessaiera */ }
+}
 if (MODE === 'grist') {
   setInterval(liveTick, 30000);
+  setTimeout(publicTick, 3000);
+  setInterval(publicTick, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) liveTick(); });
 }

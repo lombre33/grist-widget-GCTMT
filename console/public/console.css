@@ -132,7 +132,7 @@ table.grid { width: 100%; border-collapse: collapse; }
 .irow + .irow { border-top: 1px solid var(--border); }
 .irow-main { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .irow-sub, .irow-note { font-size: 12.5px; color: var(--text-muted); }
-.irow-warn .irow-main strong { color: var(--danger-ink); }
+.irow-warn .irow-main strong, .irow-critical .irow-main strong { color: var(--danger-ink); }
 .irow-probe { padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--good-soft-border); background: var(--good-soft); border-radius: var(--radius-sm); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .card-item { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }

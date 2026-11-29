@@ -26,7 +26,10 @@ export const expectedAfterWrite = n => n + 1;
 
 // L'empreinte d'une fiche pour savoir si elle a changé : sans ce qui bouge à chaque ouverture ou à chaque écriture de la probe.
 export function ficheHash(fiche) {
-  const { collectedAt, lastAction, lastActionAt, lastActionFirst, ...rest } = fiche;
+  const { collectedAt, lastAction, lastActionAt, lastActionFirst, publicAccess, attributeUsers, ...rest } = fiche;
+  // L'heure d'une vérification ou d'une lecture ne change pas la fiche ; leur résultat, si.
+  if (publicAccess) rest.publicAccess = { state: publicAccess.state, role: publicAccess.role };
+  if (attributeUsers) rest.attributeUsers = attributeUsers.map(({ readAt, ...a }) => a);
   return JSON.stringify(rest);
 }
 

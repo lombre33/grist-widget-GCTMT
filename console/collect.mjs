@@ -3,10 +3,27 @@
 // `fetchJson(path)` est injecté : la vraie API (clé du compte de service) ou le jeu de démonstration (console/demo.mjs).
 import {
   buildFiche, restRecords, widgetsFromSections, accessFromDocAccess, aclFromTables, sharesFromTable,
+  emailsFromRules, emailsFromColumn, publicFromAnonymous,
 } from '../shared/fiche.js';
 import { evaluate, mergePolicy } from '../shared/rules.js';
 import { goneStatus } from '../shared/tracking.js';
 import { blindRulesStatus } from '../probe/acl.js';
+
+// Les adresses de la table d'appairage, relues par le compte : seulement si ses règles le rendent aveugle (masquage complet) ET si la probe a posé
+// l'exception sur cette colonne. Les autres colonnes arrivent alors « CENSORED » (constaté) et ne sont de toute façon pas gardées.
+async function attributeUsersByAccount(fetchJson, api, acl, status, nowIso) {
+  if (!status?.hideRows || !status.emailColumns?.length) return null;
+  const out = [];
+  for (const def of acl?.attributes || []) {
+    const allowed = status.emailColumns.find(c => c.tableId === def.tableId && c.colId === def.lookupColId);
+    if (!allowed) continue;
+    const rows = await fetchJson(`${api}/tables/${encodeURIComponent(def.tableId)}/records`).then(restRecords).catch(() => null);
+    if (!rows) continue;
+    const emails = emailsFromColumn({ [def.lookupColId]: rows.map(r => r[def.lookupColId]) }, def.lookupColId);
+    out.push({ name: def.name, table: def.tableId, column: def.lookupColId, emails, readAt: nowIso, via: 'account' });
+  }
+  return out.length ? out : null;
+}
 
 // Le compte d'inventaire dans la réponse de /access : un lecteur n'y voit que lui-même (`personal: true`), un éditeur voit plus. Son rôle effectif : direct ou hérité de l'espace ou de l'organisation.
 export function accountFromAccess(body, email) {
@@ -46,6 +63,27 @@ export function makeApiFetch({ baseUrl, apiKey, fetchFn = fetch }) {
   };
 }
 
+// Les appels d'un visiteur anonyme (sans clé ni cookie) : la seule chose qu'on en tire est la fiche d'un document, pour savoir s'il est public et à quel niveau.
+// Un navigateur peut les faire depuis n'importe quel site (Grist répond aux origines inconnues tant qu'il n'y a pas d'identifiants, constaté sur le Grist de la DINUM).
+// Rend { status, body } ; status 0 si le réseau a échoué.
+export function makeAnonFetch({ baseUrl, fetchFn = fetch }) {
+  const root = normalizeBaseUrl(baseUrl);
+  return async function anonFetch(path) {
+    try {
+      const res = await fetchFn(root + path, { credentials: 'omit', headers: { Accept: 'application/json' } });
+      return { status: res.status, body: res.ok ? await res.json().catch(() => null) : null };
+    } catch (error) { return { status: 0, body: null }; }
+  };
+}
+
+// Le niveau du public d'un document, par un appel anonyme. null si on ne sait pas faire l'appel.
+export async function checkPublic(anonFetch, { docId, orgDomain }, nowIso = new Date().toISOString()) {
+  if (!anonFetch) return null;
+  const prefix = orgDomain ? `/o/${encodeURIComponent(orgDomain)}` : '';
+  const { status, body } = await anonFetch(`${prefix}/api/docs/${encodeURIComponent(docId)}`);
+  return status ? publicFromAnonymous(status, body, nowIso) : null;
+}
+
 async function pool(items, size, fn) {
   const out = new Array(items.length);
   let next = 0;
@@ -60,7 +98,7 @@ async function attempt(errors, part, fn) {
   try { return await fn(); } catch (e) { errors.push({ part, status: e.status || null, message: e.message }); return null; }
 }
 
-export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl, accountEmail = null }) {
+export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl, accountEmail = null, anonFetch = null }) {
   const errors = [];
   // Sur une instance à plusieurs orgs, les routes d'un document passent par /o/{domaine}.
   const prefix = org.domain ? `/o/${encodeURIComponent(org.domain)}` : '';
@@ -92,10 +130,17 @@ export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl, acc
   // Le compte d'inventaire : son rôle, et ses deux règles (celle qui masque les lignes, celle qui laisse lire les règles). Sans la seconde, Grist rend une liste de règles VIDE
   // (constaté : 200 et zéro ligne) : « aucune règle visible » ne veut donc pas dire « aucune règle ».
   const account = accountFromAccess(accessBody, accountEmail);
-  if (account && aclResources && aclRules) {
-    const status = blindRulesStatus(aclResources, aclRules, accountEmail);
-    account.rules = { ...status, visible: aclRules.length > 0 };
+  const blind = aclResources && aclRules && accountEmail ? blindRulesStatus(aclResources, aclRules, accountEmail) : null;
+  if (account && blind) {
+    const { emailColumns, ...status } = blind;
+    account.rules = { ...status, emailColumns: emailColumns.map(({ tableId, colId }) => ({ tableId, colId })), visible: aclRules.length > 0 };
   }
+  const acl = aclResources && aclRules ? aclFromTables(aclResources, aclRules) : null;
+  const nowIso = new Date().toISOString();
+  const [attributeUsers, publicAccess] = await Promise.all([
+    attributeUsersByAccount(fetchJson, api, acl, blind, nowIso),
+    checkPublic(anonFetch, { docId: doc.id, orgDomain: org.domain || null }, nowIso),
+  ]);
 
   const docUrl = gristUrl ? `${gristUrl.replace(/\/+$/, '')}${prefix}/doc/${encodeURIComponent(doc.urlId || doc.id)}` : null;
   return buildFiche({
@@ -114,7 +159,12 @@ export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl, acc
     widgets: sections ? widgetsFromSections(sections, views || [], gristTables || []) : null,
     // Un compte lecteur (le compte d'inventaire) ne voit que lui-même dans la liste (`personal: true`, constaté) : ce n'est pas la liste du document, on ne s'en sert pas (sinon « aucun propriétaire »).
     access: accessBody && !accessBody.personal ? accessFromDocAccess(accessBody) : null,
-    acl: aclResources && aclRules ? aclFromTables(aclResources, aclRules) : null,
+    acl,
+    attributeUsers,
+    ruleEmails: aclRules ? emailsFromRules(aclRules, [accountEmail]) : null,
+    publicAccess,
+    // Dans un espace personnel, la seule personne que le compte peut nommer : le propriétaire de l'espace (son nom affiché, pas son adresse).
+    personalOwner: org.owner?.name ? { name: org.owner.name } : null,
     shares: shares ? sharesFromTable(shares) : null,
     webhooks: webhooks ? (Array.isArray(webhooks.webhooks) ? webhooks.webhooks : []).map(w => ({ url: w.fields?.url || '', table: w.fields?.tableId || '', enabled: w.fields?.enabled !== false })) : null,
     errors,
@@ -123,7 +173,7 @@ export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl, acc
 
 // `known` : les documents déjà connus de la console ({ docId, orgDomain }). Ceux que la collecte ne voit plus sont classés un par un (corbeille, supprimé, accès retiré).
 // `complete` est faux si une organisation n'a pas pu être lue : on ne conclut alors à aucune disparition.
-export async function collectAll(fetchJson, { gristUrl, policy, onProgress, known = [] } = {}) {
+export async function collectAll(fetchJson, { gristUrl, policy, onProgress, known = [], anonFetch = null } = {}) {
   const startedAt = new Date().toISOString();
   const orgs = await fetchJson('/api/orgs');
   const accountEmail = await fetchJson('/api/profile/user').then(u => u?.email || null).catch(() => null);
@@ -142,7 +192,7 @@ export async function collectAll(fetchJson, { gristUrl, policy, onProgress, know
   }
   let done = 0;
   const docs = await pool(jobs, 3, async job => {
-    const fiche = await collectDoc(fetchJson, { ...job, gristUrl, accountEmail });
+    const fiche = await collectDoc(fetchJson, { ...job, gristUrl, accountEmail, anonFetch });
     onProgress?.(++done, jobs.length);
     return fiche;
   });

@@ -162,6 +162,32 @@ export function emailsFromColumn(columns, colId, max = 500) {
   return [...seen];
 }
 
+// Les adresses écrites en dur dans les formules des règles (« user.Email == 'a@b.fr' », « user.Email in [...] ») : les personnes que les règles désignent nommément.
+// `exclude` : les adresses à ne pas compter (le compte d'inventaire, cité par ses propres règles).
+const EMAIL_IN_TEXT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+export function emailsFromRules(rules = [], exclude = [], max = 200) {
+  const skip = new Set(exclude.filter(Boolean).map(e => e.toLowerCase()));
+  const seen = new Set();
+  for (const r of rules) {
+    for (const m of String(r.aclFormula || '').match(EMAIL_IN_TEXT) || []) {
+      const email = m.toLowerCase();
+      if (!skip.has(email) && !PUBLIC_EMAILS.includes(email)) seen.add(email);
+      if (seen.size >= max) return [...seen];
+    }
+  }
+  return [...seen].sort();
+}
+
+// L'accès public vu par un visiteur anonyme (GET /api/docs/{id} sans clé ni cookie). Constaté sur un vrai Grist :
+// 200 avec access « viewers » ou « editors » = public à ce niveau ; 403 = pas public ; 404 = supprimé (ou, s'il était public, à la corbeille).
+// Un document privé mis à la corbeille rend encore 403 : seul le compte de service distingue la corbeille.
+export function publicFromAnonymous(status, body, checkedAt = new Date().toISOString()) {
+  if (status === 200) return { state: 'public', role: ROLE_ORDER.includes(body?.access) ? body.access : 'viewers', checkedAt };
+  if (status === 403 || status === 401) return { state: 'private', role: null, checkedAt };
+  if (status === 404) return { state: 'gone', role: null, checkedAt };
+  return { state: 'unknown', role: null, checkedAt };
+}
+
 // Formulaires et pages publiés par lien (_grist_Shares). Le linkId est une clé d'accès public : on ne le garde pas.
 export function sharesFromTable(shares = []) {
   return shares.map(s => {
@@ -196,6 +222,10 @@ export function buildFiche(input) {
     shares: part('shares', input.shares),
     webhooks: input.webhooks ?? null,
     attributeUsers: input.attributeUsers ?? null,
+    // Ce que le compte apprend sans liste des personnes : les adresses citées dans les règles, le niveau du public vu par un anonyme, le propriétaire d'un espace personnel.
+    ruleEmails: input.ruleEmails ?? null,
+    publicAccess: input.publicAccess ?? null,
+    personalOwner: input.personalOwner ?? null,
     missing,
     errors: input.errors || [],
   };

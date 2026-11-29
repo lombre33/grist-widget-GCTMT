@@ -1,6 +1,6 @@
 {
   "name": "grist-widget-gctmt",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Ground Control (console de la DSI) et Major Tom (probe) : inventaire des documents Grist sans lire les données.",
   "type": "module",
@@ -16,6 +16,9 @@
     "test:real": "node test/real-grist.mjs",
     "test:acl": "node test/real-acl.mjs",
     "collect": "node console/collector.mjs",
-    "test:tracking": "node test/real-tracking.mjs"
+    "test:tracking": "node test/real-tracking.mjs",
+    "listen": "node console/listener.mjs",
+    "service-account": "node console/service-account.mjs",
+    "test:auto": "node test/real-auto.mjs"
   }
 }

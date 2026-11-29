@@ -26,17 +26,31 @@ Pistes pour aller plus loin (webhooks, comptes natifs, accès public, collecte p
 - les webhooks, si c'est un propriétaire qui a la page ouverte ;
 - les adresses e-mail de la table d'appairage des règles (la seule colonne d'adresses, jamais les autres).
 
+**Sans aucune clé (visiteur anonyme), depuis n'importe quel site, constaté aussi sur le Grist de la DINUM (0.9) :**
+
+- **l'accès public et son niveau** : `GET /api/docs/{id}` rend 200 avec `access: "viewers"` ou `"editors"` ; 403 si le document n'est pas public ;
+- **la suppression définitive** de n'importe quel document (404) ; la corbeille seulement pour un document public (un privé à la corbeille rend encore 403).
+
+**Au compte d'inventaire, en plus (0.9) :**
+
+- la **table d'appairage** des règles avancées (laquelle, sur quelle colonne) et les **adresses écrites dans les formules** des règles ;
+- les **adresses de la table d'appairage**, si la probe a posé l'exception « colonne d'adresses » (les autres colonnes arrivent `CENSORED` ; aucune fuite par `records`, `data`, `csv`, `xlsx` ; `download` et `sql` refusés) ;
+- le **nom affiché du propriétaire** d'un document d'espace personnel ;
+- en **écoute en direct** (WebSocket avec sa clé) : l'adresse de l'auteur et l'heure de chaque changement de structure ; la fermeture immédiate à la corbeille ; un rechargement (sans auteur) après un changement de règles. Les changements de données ne lui parviennent pas.
+
 ## ❌ Non accessible
 
 - **Les données des tables, par le compte d'inventaire** : voulu, et vérifié sur toutes les routes (`records`, `data`, `sql`, `download`, `csv`, `xlsx`).
-- La liste des personnes et l'accès public, par le compte d'inventaire : un lecteur ne voit que lui-même.
+- La liste complète des personnes, par le compte d'inventaire : un lecteur ne voit que lui-même (l'accès public, lui, se voit sans clé, voir plus haut).
+- La présence (qui a le document ouvert) : réservée aux éditeurs. L'historique des actions : il faut pouvoir tout lire. L'auteur d'un changement de règles.
 - La liste des personnes par le jeton d'un widget (`/access` et `/usersForViewAs` : 403).
 - Les webhooks, pour un lecteur (403).
 - Le vrai nom du document depuis la probe (Grist rend l'identifiant) : la personne le saisit.
 - Le stockage du navigateur dans un widget : la probe garde son état dans les options du widget.
 - **Un propriétaire ne peut pas être rendu aveugle** : il lit les données par le téléchargement, quelles que soient les règles.
 - Depuis GitHub Pages, l'API avec une clé depuis le navigateur : Grist refuse les autres sites (CORS).
-- L'instant exact où une probe est retirée : elle ne prévient pas, on le voit à la collecte suivante.
+- L'instant exact où une probe est retirée : elle ne prévient pas, on le voit à la collecte suivante (ou à la seconde avec l'écoute en direct, qui voit le changement de pages).
+- Le journal d'audit : il n'existe que dans l'édition payante de Grist ; la DINUM fait tourner l'édition gratuite (`core`).
 
 ## ⚠️ Conditionnel
 
