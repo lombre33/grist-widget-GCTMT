@@ -43,6 +43,16 @@ export function probeStatus(fiche) {
   return { state: consoleAfter ? 'removed' : 'present', seenAt: seen, widget: null };
 }
 
+// L'âge du dernier envoi de la probe. Sans le compte d'inventaire, tout ce que la console sait d'un document vient de cette fiche :
+// au-delà du délai de la politique (probeSilentDays), l'envoi est « trop vieux ». tone : ok, warn, ou none (aucune fiche).
+export function probeAge(seenAt, policy, now = Date.now()) {
+  const at = time(seenAt);
+  if (!at) return { at: null, days: null, tone: 'none', stale: false };
+  const days = Math.max(0, Math.floor((now - at) / DAY));
+  const stale = days >= (policy?.probeSilentDays || 14);
+  return { at: seenAt, days, tone: stale ? 'warn' : 'ok', stale };
+}
+
 // Le document a-t-il changé après la dernière fiche de la probe ? true / false, ou null quand la collecte ne permet pas de le dire
 // (pas de collecte, ou collecte plus ancienne que la fiche). La probe écrit elle-même une action (ses options) : on laisse deux actions de marge.
 export function changedSinceProbe(fiche, seenAt) {
@@ -70,6 +80,10 @@ export function tracking(fiche, policy, now = Date.now(), currentPolicyHash = nu
       const aliveAfter = probeTime > time(fiche.collectedAt);
       out.doc = fiche.gone.status === 'forbidden' || aliveAfter ? 'account-lost' : fiche.gone.status;
     } else out.doc = 'seen';
+  } else if (fiche.gone?.via === 'anonymous') {
+    // Un document connu seulement par sa probe, que la console ne trouve plus en le vérifiant sans clé (404).
+    out.docSeenAt = probe.seenAt || null;
+    out.doc = fiche.gone.status;
   }
 
   // 2. Le compte d'inventaire : rôle et règles (lus par la collecte).
@@ -119,7 +133,7 @@ export function tracking(fiche, policy, now = Date.now(), currentPolicyHash = nu
 export const TRACKING_STATES = Object.freeze(['account-open', 'account-lost', 'trash', 'deleted', 'missing', 'removed', 'disabled', 'silent', 'waiting', 'outdated', 'ok', 'idle', 'none']);
 export const TRACKING_TONE = Object.freeze({
   'account-open': 'critical', 'account-lost': 'warn', trash: 'warn', deleted: 'warn', missing: 'warn',
-  removed: 'warn', disabled: 'warn', silent: 'info', waiting: 'info', outdated: 'info', ok: 'ok', idle: 'ok', none: 'muted',
+  removed: 'warn', disabled: 'warn', silent: 'warn', waiting: 'info', outdated: 'info', ok: 'ok', idle: 'ok', none: 'muted',
 });
 
 // Classe un document que la collecte ne voit plus, d'après la réponse de GET /api/docs/{id}/states (constaté sur Grist 1.x) :

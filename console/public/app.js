@@ -8,7 +8,7 @@ import { STRINGS } from './strings.js';
 import { RULE_IDS, SEVERITIES, hostMatches, countBySeverity, publicRoleOf } from '../../shared/rules.js';
 import { encodePolicy, policyHash } from '../../shared/policy-url.js';
 import { probeUrl } from '../../shared/fiche.js';
-import { tracking, TRACKING_TONE } from '../../shared/tracking.js';
+import { tracking, TRACKING_TONE, probeAge } from '../../shared/tracking.js';
 import { groupRules, PERMISSION_ORDER } from './acl-view.js';
 import { sectionHead, copyButton } from '../../shared/ui.js';
 
@@ -86,6 +86,13 @@ const trackOf = f => tracking(f, S.data.policy, Date.now(), policyHash(S.data.po
 const TONE_ICON = { critical: 'alert', warn: 'alert', info: 'info', ok: 'check', muted: 'info' };
 const trackChip = tr => h('span', { class: `chip chip-${TRACKING_TONE[tr.state]}`, title: t(`track.${tr.state}.help`) }, icon(TONE_ICON[TRACKING_TONE[tr.state]], { size: 12 }), t(`track.${tr.state}`));
 const GONE = new Set(['trash', 'deleted', 'missing', 'account-lost']);
+// Le dernier envoi de la probe : sa date, son âge, et s'il est trop vieux (délai de la politique). Un document disparu n'est jamais « en retard ».
+const ageOf = f => { const tr = trackOf(f); const a = probeAge(tr.probeSeenAt, S.data.policy); return { ...a, stale: a.stale && !GONE.has(tr.state) }; };
+const ageText = a => (a.at ? (a.days === 0 ? t('age.today') : t('age.days', { n: a.days })) : t('age.none'));
+// Dans un tableau : l'âge, en orange quand il est trop vieux, et la date dessous.
+const ageCell = a => h('td', { class: 'nowrap age-cell', 'data-age': a.stale ? 'stale' : a.at ? 'ok' : 'none' },
+  a.stale ? h('span', { class: 'chip chip-warn', title: t('age.stale') }, icon('alert', { size: 12 }), ageText(a)) : h('span', a.at ? {} : { class: 'muted' }, ageText(a)),
+  a.at ? h('div', { class: 'where' }, fmtDate(a.at)) : null);
 
 // Poser des nœuds dans une vue : les null et false (blocs absents) sont écartés, jamais écrits « null ».
 const put = (el, ...nodes) => el.append(...nodes.flat(Infinity).filter(n => n !== null && n !== undefined && n !== false));
@@ -129,7 +136,7 @@ function renderTop() {
   const collecting = d?.collecting || S.busy;
   const status = collecting
     ? t('top.collecting', { done: d?.progress?.done ?? 0, total: d?.progress?.total ?? 0 })
-    : d?.collectedAt ? t('top.last', { date: fmtDate(d.collectedAt) }) : t('top.never');
+    : d?.collectedAt ? t('top.last', { date: fmtDate(d.collectedAt) }) : MODE === 'grist' && !d?.accountMode ? t('top.probesOnly') : t('top.never');
   $('top').replaceChildren(
     h('div', { class: 'status' }, status,
       MODE === 'grist' && d?.loadedAt ? h('span', { class: 'muted live', title: t('top.liveHelp') }, ` · ${t('top.live', { time: new Date(d.loadedAt).toLocaleTimeString(I18n.language, { hour: '2-digit', minute: '2-digit' }) })}`) : null,
@@ -137,7 +144,8 @@ function renderTop() {
       d?.demo ? h('span', { class: 'chip chip-info' }, t('top.demo')) : null),
     h('button', { class: 'btn btn-icon btn-quiet', 'aria-label': t('top.theme'), title: t('top.theme'), on: { click: () => Theme.set(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark') } }, icon('moon')),
     h('button', { class: 'btn btn-quiet', title: t('top.lang'), on: { click: () => { I18n.store(I18n.language === 'fr' ? 'en' : 'fr'); location.reload(); } } }, I18n.language === 'fr' ? 'EN' : 'FR'),
-    h('button', { class: 'btn btn-primary', disabled: collecting || !d?.configured || setupMissingNow(), on: { click: collect } }, icon('refresh'), t('top.collect')),
+    // Sans le compte d'inventaire (par défaut), il n'y a rien à collecter d'ici : les fiches arrivent des probes.
+    MODE !== 'grist' || d?.accountMode || d?.demo ? h('button', { class: 'btn btn-primary', disabled: collecting || !d?.configured || setupMissingNow(), on: { click: collect } }, icon('refresh'), t('top.collect')) : '',
   );
   const notice = $('notice');
   const setupMissing = d?.setup?.missing.length > 0;
@@ -155,6 +163,7 @@ function matchesFilter(f) {
   if (S.filter === 'public') return Boolean(publicRole(f));
   if (S.filter === 'full') return fullWidgets(f).length > 0;
   if (S.filter === 'inactive') return Boolean(isInactive(f));
+  if (S.filter === 'stale') return ageOf(f).stale;
   return true;
 }
 
@@ -173,7 +182,8 @@ function renderDocs(view) {
   const full = d.docs.flatMap(f => fullWidgets(f).map(w => ({ f, w })));
   const fullUntrusted = full.filter(({ w }) => !hostMatches(w.host, d.policy.trustedWidgetHosts)).length;
   const stat = (value, label, sub, onClick, cls = 'is-accent') => h('button', { class: `stat ${cls}`, on: { click: onClick } }, h('span', { class: 'value' }, String(value)), h('span', { class: 'label' }, label), h('span', { class: 'sub-line' }, sub));
-  const filters = ['all', 'critical', 'public', 'full', 'inactive'];
+  const filters = ['all', 'critical', 'public', 'full', 'stale', 'inactive'];
+  const stale = d.docs.filter(f => ageOf(f).stale).length;
   const rows = d.docs.filter(matchesFilter).filter(matchesQuery).sort((a, b) => {
     const ca = countBySeverity(docAlerts(a.docId)), cb = countBySeverity(docAlerts(b.docId));
     return cb.critical - ca.critical || cb.warn - ca.warn || docName(a).localeCompare(docName(b));
@@ -185,6 +195,7 @@ function renderDocs(view) {
       stat(crit, t('stat.critical'), t('stat.criticalSub', { n: alerts.length }), () => go('alerts'), crit ? 'is-critical' : 'is-ok'),
       stat(pub, t('stat.public'), '', () => setFilter('public'), pub ? 'is-warn' : 'is-ok'),
       stat(full.length, t('stat.full'), t('stat.fullSub', { n: fullUntrusted }), () => setFilter('full'), fullUntrusted ? 'is-warn' : 'is-ok'),
+      stat(stale, t('stat.stale'), t('stat.staleSub', { n: d.policy.probeSilentDays }), () => setFilter('stale'), stale ? 'is-warn' : 'is-ok'),
     ),
     h('div', { class: 'toolbar' },
       h('input', { class: 'search', type: 'search', placeholder: t('docs.search'), 'aria-label': t('docs.search'), value: S.query, on: { input: e => { S.query = e.target.value; renderView(true); } } }),
@@ -199,7 +210,7 @@ function renderDocs(view) {
 function docTable(rows) {
   if (!rows.length) return h('div', { class: 'empty' }, icon('docs', { size: 28 }), t('docs.empty'));
   return h('table', { class: 'grid' },
-    h('thead', {}, h('tr', {}, ['name', 'people', 'public', 'widgets', 'alerts', 'activity', 'source'].map(c => h('th', { scope: 'col', class: c === 'source' ? 'col-source' : null }, t(`col.${c}`))))),
+    h('thead', {}, h('tr', {}, ['name', 'people', 'public', 'widgets', 'alerts', 'probe', 'activity', 'source'].map(c => h('th', { scope: 'col', class: c === 'source' ? 'col-source' : null }, t(`col.${c}`))))),
     h('tbody', {}, rows.map(f => {
       const al = countBySeverity(docAlerts(f.docId));
       const users = f.access?.users || [];
@@ -215,6 +226,7 @@ function docTable(rows) {
         h('td', {}, al.critical + al.warn + al.info === 0
           ? h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('docs.noAlert'))
           : h('div', { class: 'chips chips-compact' }, SEVERITIES.filter(s => al[s]).map(s => { const c = sevChip(s, String(al[s])); c.title = `${al[s]} ${t(`sev.${s}`).toLowerCase()}`; return c; }))),
+        ageCell(ageOf(f)),
         h('td', { class: 'nowrap' }, activityText(f.lastActionAt || f.updatedAt)),
         h('td', { class: 'col-source' }, h('span', { class: 'muted' }, t(f.source === 'console' ? 'src.console' : f.source === 'probe' ? 'src.probe' : 'src.both'))),
       );
@@ -318,7 +330,6 @@ function renderRules(view) {
       h('div', { class: 'card fields' },
         field('r-hosts', 'rules.trustedHosts', 'rules.trustedHostsHelp', h('textarea', { id: 'r-hosts', spellcheck: 'false', on: { input: e => { p.trustedWidgetHosts = toList(e.target.value); } } }, lines(p.trustedWidgetHosts))),
         field('r-domains', 'rules.internalDomains', 'rules.internalDomainsHelp', h('textarea', { id: 'r-domains', spellcheck: 'false', on: { input: e => { p.internalEmailDomains = toList(e.target.value); } } }, lines(p.internalEmailDomains))),
-        field('r-dsi', 'rules.dsiAccount', 'rules.dsiAccountHelp', h('input', { id: 'r-dsi', type: 'text', spellcheck: 'false', value: p.dsiAccountEmail || '', on: { input: e => { p.dsiAccountEmail = e.target.value.trim(); } } })),
         field('r-days', 'rules.maxInactive', null, h('input', { id: 'r-days', type: 'number', min: '1', value: String(p.maxInactiveDays), on: { input: e => { p.maxInactiveDays = Math.max(1, Number(e.target.value) || 180); } } })),
         field('r-silent', 'rules.probeSilent', 'rules.probeSilentHelp', h('input', { id: 'r-silent', type: 'number', min: '1', value: String(p.probeSilentDays), on: { input: e => { p.probeSilentDays = Math.max(1, Number(e.target.value) || 14); } } })),
       )),
@@ -343,7 +354,7 @@ function probeAddress(d) {
   const st = d.settings || {};
   if (!st.shareOrigin || !st.shareKey) return '';
   const q = new URLSearchParams({ grist: st.shareOrigin, share: st.shareKey, table: 'Depots', policy: encodePolicy(d.policy) });
-  if (d.policy.dsiAccountEmail) q.set('account', d.policy.dsiAccountEmail);
+  if (d.accountMode && d.policy.dsiAccountEmail) q.set('account', d.policy.dsiAccountEmail);
   return `${base}?${q}`;
 }
 
@@ -451,6 +462,8 @@ function renderSettings(view) {
     S.formDraft = null; S.settingsNote = t('probes.set.saved'); render();
   };
   const formOk = Boolean(st.shareOrigin && st.shareKey);
+  const accountInput = h('input', { id: 's-dsi', type: 'text', spellcheck: 'false', autocomplete: 'off', placeholder: '…@serviceaccounts.invalid', value: S.accountDraft ?? d.storedAccountEmail ?? '', on: { input: e => { S.accountDraft = e.target.value; }, change: () => { if (d.accountMode) setAccount(true); } } });
+  const setAccount = async on => { S.data = await backend.setAccountMode({ on, email: accountInput.value }); S.accountDraft = null; render(); };
 
   put(view,
     // 1. Le dépôt des fiches : un formulaire publié dans ce document.
@@ -462,23 +475,27 @@ function renderSettings(view) {
       h('div', { class: 'panel-row' }, h('button', { class: 'btn btn-primary', on: { click: save } }, icon('check'), t('settings.saveLink')))),
     // 2. L'adresse de la probe et la mise en route dans un document.
     probeInstallPanel(d, 2),
-    // 3. La collecte par le compte de service, depuis ce navigateur.
-    panel(3, Boolean(st.gristUrl), t('probes.set.apiTitle'), t('probes.set.apiHelp'),
-      h('div', { class: 'field' }, h('label', { for: 's-api' }, t('probes.set.apiUrl')), apiUrl),
-      h('div', { class: 'field' }, h('label', { for: 's-key' }, t('probes.set.apiKey')), apiKey,
-        // Où est la clé : nulle part ailleurs que dans cet onglet. On le dit, toujours.
-        h('p', { class: 'key-state' }, S.sessionKey ? [chipOf('ok', 'check', t('key.state.session')), ' ', t('key.state.sessionHelp')] : [chipOf('muted', 'lock', t('key.state.none')), ' ', t('key.state.noneHelp')])),
-      S.lastTest ? banner(S.lastTest.tone, S.lastTest.tone === 'ok' ? 'check' : S.lastTest.tone === 'info' ? 'refresh' : 'alert', h('strong', {}, `${t('probes.set.test')} · ${S.lastTest.at || ''}`), h('div', {}, S.lastTest.text)) : null,
-      h('div', { class: 'panel-row' }, h('button', { class: 'btn btn-primary', on: { click: save } }, icon('check'), t('probes.set.save')),
-        backend.testConnection ? h('button', { class: 'btn', on: { click: test } }, icon('refresh', { size: 14 }), t('probes.set.test')) : null, msg)),
-    // Hors Grist, facultatif : replié.
-    h('details', { class: 'card panel is-advanced' },
+    // Hors Grist, plan Z : replié. Le compte d'inventaire ne sert que là (sa clé ne passe pas depuis ce widget, CORS).
+    h('details', { class: 'card panel is-advanced', open: Boolean(d.accountMode || S.advOpen), on: { toggle: e => { S.advOpen = e.target.open; } } },
       h('summary', {}, h('span', { class: 'ic-chev' }, icon('chevron', { size: 16 })), t('settings.adv.title'), h('span', { class: 'sub-note' }, t('settings.adv.sub'))),
       h('div', { class: 'panel-body' },
-        h('div', { class: 'adv-item' }, h('h3', {}, t('probes.set.collectorTitle')), h('p', {}, t('probes.set.collectorHelp')),
-          h('code', { class: 'cmd' }, 'DSI_DOC_KEY=… GRIST_SERVICE_KEY=… npm run collect -- --doc https://<hôte-grist>/o/<org>/doc/<identifiant-de-ce-document>')),
-        h('div', { class: 'adv-item' }, h('h3', {}, t('settings.adv.listenTitle')), h('p', {}, t(d.listening ? 'track.listening' : 'settings.adv.listenHelp')),
-          h('code', { class: 'cmd' }, 'DSI_DOC_URL=… DSI_DOC_KEY=… GRIST_SERVICE_KEY=… npm run listen')))),
+        h('div', { class: 'adv-item' }, h('h3', {}, t('settings.account.title')), h('p', {}, t('settings.account.help')),
+          h('div', { class: 'field' }, h('label', { for: 's-dsi' }, t('rules.dsiAccount')), accountInput),
+          h('div', { class: 'panel-row' },
+            h('label', { class: 'switch' }, h('input', { id: 's-account', type: 'checkbox', checked: Boolean(d.accountMode), on: { change: e => setAccount(e.target.checked) } }), t('settings.account.on')),
+            d.accountMode ? chipOf('ok', 'check', t('settings.account.isOn')) : chipOf('muted', 'lock', t('settings.account.isOff')))),
+        d.accountMode ? h('div', { class: 'adv-item' }, h('h3', {}, t('probes.set.apiTitle')), h('p', {}, t('probes.set.apiHelp')),
+          h('div', { class: 'field' }, h('label', { for: 's-api' }, t('probes.set.apiUrl')), apiUrl),
+          h('div', { class: 'field' }, h('label', { for: 's-key' }, t('probes.set.apiKey')), apiKey,
+            // Où est la clé : nulle part ailleurs que dans cet onglet. On le dit, toujours.
+            h('p', { class: 'key-state' }, S.sessionKey ? [chipOf('ok', 'check', t('key.state.session')), ' ', t('key.state.sessionHelp')] : [chipOf('muted', 'lock', t('key.state.none')), ' ', t('key.state.noneHelp')])),
+          S.lastTest ? banner(S.lastTest.tone, S.lastTest.tone === 'ok' ? 'check' : S.lastTest.tone === 'info' ? 'refresh' : 'alert', h('strong', {}, `${t('probes.set.test')} · ${S.lastTest.at || ''}`), h('div', {}, S.lastTest.text)) : null,
+          h('div', { class: 'panel-row' }, h('button', { class: 'btn btn-primary', on: { click: save } }, icon('check'), t('probes.set.save')),
+            backend.testConnection ? h('button', { class: 'btn', on: { click: test } }, icon('refresh', { size: 14 }), t('probes.set.test')) : null, msg)) : null,
+        d.accountMode ? h('div', { class: 'adv-item' }, h('h3', {}, t('probes.set.collectorTitle')), h('p', {}, t('probes.set.collectorHelp')),
+          h('code', { class: 'cmd' }, 'DSI_DOC_KEY=… GRIST_SERVICE_KEY=… npm run collect -- --doc https://<hôte-grist>/o/<org>/doc/<identifiant-de-ce-document>')) : null,
+        d.accountMode ? h('div', { class: 'adv-item' }, h('h3', {}, t('settings.adv.listenTitle')), h('p', {}, t(d.listening ? 'track.listening' : 'settings.adv.listenHelp')),
+          h('code', { class: 'cmd' }, 'DSI_DOC_URL=… DSI_DOC_KEY=… GRIST_SERVICE_KEY=… npm run listen')) : null)),
   );
 }
 
@@ -489,7 +506,7 @@ function probeInstallPanel(d, n) {
     url ? null : banner('warn', 'alert', t('probes.urlNeedForm')),
     h('div', { class: 'panel-row' }, probeCopy('btn btn-primary'),
       url ? h('details', { class: 'copy-details' }, h('summary', {}, t('probes.showUrl')), h('code', {}, url)) : null),
-    h('ol', { class: 'todo-list' }, [1, 2, 3, 4].map(i => h('li', { class: 'todo' }, h('span', { class: 'todo-num' }, String(i)), h('div', { class: 'todo-body' }, h('p', { class: 'todo-text' }, t(`probes.step${i}`)))))));
+    h('ol', { class: 'todo-list' }, (d.accountMode ? [1, 2, 3, 4] : [1, 4]).map((i, k) => h('li', { class: 'todo' }, h('span', { class: 'todo-num' }, String(k + 1)), h('div', { class: 'todo-body' }, h('p', { class: 'todo-text' }, t(`probes.step${i}`)))))));
 }
 
 // Le suivi en temps réel : un état par document, groupé par ce qu'il demande à la DSI.
@@ -518,7 +535,7 @@ function renderProbes(view) {
       h('td', {}, h('div', { class: 'name' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
       h('td', { class: 'nowrap' }, trackChip(tr)),
       h('td', { class: 'detail' }, trackDetail(f, tr)),
-      h('td', { class: 'date' }, tr.probeSeenAt ? fmtDate(tr.probeSeenAt) : '—'),
+      ageCell(ageOf(f)),
       h('td', { class: 'date' }, tr.docSeenAt ? fmtDate(tr.docSeenAt) : t('track.noCollect'))))));
   const sections = TRACK_GROUPS.map(([group, states]) => {
     const items = tracked.filter(x => states.includes(x.tr.state)).sort((a, b) => states.indexOf(a.tr.state) - states.indexOf(b.tr.state) || docName(a.f).localeCompare(docName(b.f)));
@@ -606,7 +623,11 @@ function renderDrawer() {
   const rulesCount = aclRules.filter(r => r.memo !== INVENTORY_MEMO).length + shares.length + webhooks.length;
 
   // --- Résumé : ce qui demande de l'attention, avec quoi faire, puis d'où viennent les informations.
+  const age = ageOf(f);
   const summary = [
+    // D'où datent ces informations : sans le compte d'inventaire, du dernier envoi de la probe.
+    age.at && (f.source === 'probe' || age.stale) ? h('div', { class: `callout ${age.stale ? 'callout-warn' : ''}`, 'data-age': age.stale ? 'stale' : 'ok' }, icon(age.stale ? 'alert' : 'info', { size: 16 }),
+      t(age.stale ? 'drawer.fromProbeStale' : 'drawer.fromProbe', { date: fmtDate(age.at), age: age.days === 0 ? t('age.today') : t('age.daysLong', { n: age.days }) })) : null,
     head({ tag: 'h3', title: t('drawer.alertsTitle'), count: alerts.length || null, tone: worst === 'info' ? null : worst }),
     alerts.length === 0
       ? h('div', { class: 'callout callout-ok' }, icon('check', { size: 16 }), t('drawer.alertsNone'))
@@ -718,6 +739,7 @@ function renderDrawer() {
       tile('access', t('drawer.tile.people'), f.access ? String(users.length) : '—', f.access ? t('drawer.owners', { n: owners }) : t('drawer.unread'), f.access && owners < 2 ? 'warn' : ''),
       tile('access', t('drawer.tile.public'), pub ? t('drawer.open') : f.access || f.publicAccess?.state === 'private' ? t('drawer.no') : '—', pub ? t(`role.${pub}`) : f.publicAccess?.state === 'private' ? t('drawer.checkedNoKey') : f.access ? '' : t('drawer.unread'), pub ? 'danger' : ''),
       tile('widgets', t('drawer.tile.widgets'), custom ? String(custom.length) : '—', custom ? (fullCount ? t('drawer.fullAccess', { n: fullCount }) : t('drawer.noFullAccess')) : t('drawer.unread'), fullCount || untrustedCount ? 'warn' : ''),
+      tile('summary', t('drawer.tile.probe'), ageText(age), age.at ? fmtDate(age.at) : '', age.stale ? 'warn' : ''),
       tile('summary', t('drawer.tile.activity'), activityText(f.updatedAt), fmtDate(f.updatedAt))),
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, b]) => h('button', {
       class: 'tab', role: 'tab', type: 'button', 'aria-selected': String(tab === id), on: { click: () => { S.drawerTab = id; renderDrawer(); } },

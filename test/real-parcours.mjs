@@ -172,33 +172,27 @@ await con.getByRole('button', { name: 'Enregistrer le lien' }).click();
 await con.getByText(/Dépôt reconnu/).waitFor();
 step('A. lien du formulaire enregistré : « Dépôt reconnu »');
 
+// Par défaut, pas de compte d'inventaire : ni champ de clé, ni test de connexion, ni bouton de collecte ; le lien du formulaire suffit.
+await con.locator('#notice').waitFor({ state: 'hidden', timeout: 10000 });
+assert.equal(await con.locator('#s-key').count(), 0, 'pas de champ de clé');
+assert.equal(await con.locator('#s-api').count(), 0, 'pas d’adresse d’instance à saisir');
+assert.equal(await con.getByRole('button', { name: 'Tester la connexion' }).count(), 0);
+assert.equal(await con.getByRole('button', { name: 'Lancer la collecte' }).count(), 0, 'rien à collecter sans le compte');
+await con.getByText('Les fiches arrivent des probes').waitFor();
+assert.equal(await con.locator('details.is-advanced').evaluate(e => e.open), false, 'le plan Z est replié');
 await rail(con, 'Règles de sécurité');
-await con.locator('#r-dsi').fill(SERVICE_ACCOUNT);
-await con.getByRole('button', { name: 'Enregistrer les règles' }).click();
-await con.getByText('Règles enregistrées').waitFor();
+assert.equal(await con.locator('#r-dsi').count(), 0, 'l’adresse du compte n’est plus dans les règles');
 await rail(con, 'Réglages');
-// Le test de connexion dit toujours quelque chose, et le garde affiché.
-await con.getByRole('button', { name: 'Tester la connexion' }).click();
-await con.getByText('Indiquez d’abord l’adresse de l’instance').waitFor();
-await con.locator('#s-api').fill(GRIST);
-await con.getByRole('button', { name: 'Tester la connexion' }).click();
-await con.getByText('Saisissez la clé du compte de service pour tester la connexion.').waitFor();
-await con.getByText('Aucune clé saisie').waitFor();
-await con.locator('#s-key').fill(apiKey);
-await con.getByRole('button', { name: 'Tester la connexion' }).click();
-await con.getByText(/Connexion établie/).waitFor({ timeout: 20000 });
-await con.getByText('Saisie pour cet onglet').waitFor();
-await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
-await con.getByText('Réglages enregistrés').waitFor();
-assert.ok(!JSON.stringify(await api(`/docs/${dsiId}/tables/Reglages/records`)).includes(apiKey), 'clé jamais écrite');
-console.log('  Reglages :', (await api(`/docs/${dsiId}/tables/Reglages/records`)).records.map(r => `${r.fields.Cle}=${String(r.fields.Valeur).slice(0, 30)}`).join(' | '));
-await con.locator('#notice').waitFor({ state: 'hidden', timeout: 5000 });
 await page.setViewportSize({ width: 1440, height: 1500 });
 await shot(page, 'neuf-reglages-faits');
 await page.setViewportSize({ width: 1440, height: 900 });
+const probeTodo = await con.locator('.todo-list').first().locator('li').allTextContents();
+assert.equal(probeTodo.length, 2, `deux gestes pour le propriétaire (${probeTodo.length})`);
+assert.ok(!probeTodo.join(' ').includes('Activer'), 'pas d’« Activer l’inventaire »');
 const probeUrl = (await con.locator('.copy-details code').first().textContent()).trim();
-assert.match(probeUrl, /account=inventaire%40dsi\.example/);
-step('A. réglages faits : test de connexion lisible à chaque clic, état de la clé affiché, adresse de la probe prête');
+assert.ok(!/account=/.test(probeUrl), 'l’adresse de la probe ne nomme aucun compte');
+console.log('  Reglages :', (await api(`/docs/${dsiId}/tables/Reglages/records`)).records.map(r => `${r.fields.Cle}=${String(r.fields.Valeur).slice(0, 30)}`).join(' | '));
+step('A. réglages par défaut : formulaire seul, pas de clé ni de collecte, adresse de la probe sans compte');
 
 // Un document d'agent avec la probe.
 const agentId = await api(`/workspaces/${ws.id}/docs`, { method: 'POST', body: { name: 'Candidatures stages' } });
@@ -210,7 +204,9 @@ const agent = await ctx.newPage(); watch(agent); current = agent;
 await agent.addInitScript(() => { try { localStorage.setItem('gc_lang', 'fr'); } catch {} });
 await agent.goto(`${GRIST}/o/${org.domain}/doc/${agentId}/p/${pv.viewRef}`); await agent.waitForTimeout(1500); await dismissTours(agent);
 const probe = agent.frameLocator('iframe').first();
-await probe.getByRole('button', { name: 'Activer l’inventaire' }).waitFor({ timeout: 30000 });
+await probe.getByRole('button', { name: 'Envoyer maintenant' }).waitFor({ timeout: 30000 });
+assert.equal(await probe.getByRole('button', { name: 'Activer l’inventaire' }).count(), 0, 'pas d’« Activer l’inventaire »');
+assert.equal(await probe.getByRole('button', { name: 'J’ai invité le compte' }).count(), 0, 'pas d’invitation du compte');
 await shot(agent, 'probe-installation-depart');
 await probe.locator('#p-name').fill('Candidatures stages');
 await probe.getByRole('button', { name: 'Enregistrer' }).click();
@@ -218,32 +214,85 @@ await probe.getByRole('heading', { name: 'Candidatures stages' }).waitFor({ time
 await agent.waitForTimeout(1500);
 const optsOf = async () => (await api(`/docs/${agentId}/tables/_grist_Views_section/records`)).records.find(r => r.id === pv.sectionRef).fields.options;
 console.log('  options du widget après le nom :', String(await optsOf()).includes('Candidatures stages') ? 'nom enregistré dans le document' : 'nom PAS enregistré dans le document');
-await probe.getByRole('button', { name: 'Activer l’inventaire' }).click();
-await probe.getByText('Règles en place').waitFor({ timeout: 20000 });
-await probe.getByRole('button', { name: 'J’ai invité le compte' }).click();
 await probe.getByRole('button', { name: 'Envoyer maintenant' }).click();
 await probe.getByText(/^Envoyée le/).waitFor({ timeout: 20000 });
+const rulesAfter = (await api(`/docs/${agentId}/tables/_grist_ACLRules/records`)).records.filter(r => r.fields.aclFormula);
+assert.equal(rulesAfter.length, 0, 'aucune règle d’accès posée dans le document de l’agent');
 await shot(agent, 'probe-installation-faite');
 await probe.getByRole('tab', { name: /Alertes/ }).click();
 await shot(agent, 'probe-alertes');
-step('A. probe : installée en quatre gestes, fiche envoyée');
+step('A. probe : ajoutée puis « Envoyer maintenant », sans règle ni invitation ; fiche envoyée');
 
 await page.bringToFront(); current = page;
 const deposits = (await api(`/docs/${dsiId}/tables/Depots/records`)).records.map(r => JSON.parse(r.fields.Fiche).name);
 console.log('  fiches déposées :', deposits.join(' | '));
 assert.ok(deposits.includes('Candidatures stages'), 'la fiche porte le nom saisi');
+// Une fiche d'un autre document, vieille de 20 jours : la date passe en orange et l'alerte s'affiche.
+const oldAt = new Date(Date.now() - 20 * 864e5).toISOString();
+await api(`/docs/${dsiId}/tables/Depots/records`, { method: 'POST', body: { records: [{ fields: { DocId: 'docOublie', RecuLe: oldAt, Fiche: JSON.stringify({ docId: 'docOublie', name: 'Registre oublié', collectedAt: oldAt, collectedBy: 'probe', probeVersion: '0.9.0', widgets: [] }) } }] } });
 await rail(con, 'Probes');
 await con.locator('tr[data-track]', { hasText: 'Candidatures stages' }).first().waitFor({ timeout: 45000 });
+await con.locator('tr[data-track]', { hasText: 'Registre oublié' }).first().waitFor({ timeout: 45000 });
+assert.equal(await con.locator('tr[data-track]', { hasText: 'Candidatures stages' }).locator('[data-age]').getAttribute('data-age'), 'ok');
+assert.match(await con.locator('tr[data-track]', { hasText: 'Candidatures stages' }).locator('[data-age]').textContent(), /aujourd’hui/);
+assert.equal(await con.locator('tr[data-track]', { hasText: 'Registre oublié' }).locator('[data-age]').getAttribute('data-age'), 'stale');
+assert.match(await con.locator('tr[data-track]', { hasText: 'Registre oublié' }).locator('[data-age]').textContent(), /il y a 20 j/);
 await shot(page, 'console-probes');
 await rail(con, 'Documents');
+await con.getByRole('columnheader', { name: 'Dernier envoi de la probe' }).waitFor();
+await con.locator('.stat', { hasText: 'Envois de probe trop vieux' }).getByText('1', { exact: true }).waitFor();
 await shot(page, 'console-documents');
+await con.locator('tr.row', { hasText: 'Registre oublié' }).first().click();
+await con.locator('#drawer .callout[data-age="stale"]').getByText(/il y a 20 jours.*dépassées/).waitFor();
+await con.locator('#drawer').getByText('Dernier envoi de la probe trop vieux').first().waitFor();
+await shot(page, 'console-fiche-envoi-vieux');
+await page.keyboard.press('Escape');
 await con.locator('tr.row', { hasText: 'Candidatures stages' }).first().click();
 await con.locator('#drawer h2').getByText('Candidatures stages').waitFor();
+await con.locator('#drawer .callout[data-age="ok"]').getByText(/dernier envoi de la probe/).waitFor();
 await shot(page, 'console-fiche-document');
 await page.keyboard.press('Escape');
 await rail(con, 'Alertes');
+await con.getByText('Dernier envoi de la probe trop vieux').filter({ visible: true }).first().waitFor();
 await shot(page, 'console-alertes');
-step('A. console : la probe apparaît dans le suivi, la fiche et les alertes se lisent');
+step('A. console : date du dernier envoi visible (suivi, documents, fiche), envoi de 20 jours en orange avec son alerte');
+
+// ======================= A bis. Plan Z : le compte d'inventaire, rallumé à la main =======================
+await rail(con, 'Réglages');
+await con.locator('details.is-advanced summary').click();
+await con.locator('#s-dsi').fill(SERVICE_ACCOUNT);
+await con.locator('#s-account').check();
+await con.getByText('Allumé', { exact: true }).waitFor({ timeout: 20000 });
+// Le test de connexion dit toujours quelque chose, et le garde affiché.
+await con.locator('#s-api').fill('');
+await con.getByRole('button', { name: 'Tester la connexion' }).click();
+await con.getByText('Indiquez d’abord l’adresse de l’instance').waitFor();
+await con.locator('#s-api').fill(GRIST);
+await con.getByRole('button', { name: 'Tester la connexion' }).click();
+await con.getByText('Saisissez la clé du compte de service pour tester la connexion.').waitFor();
+await con.getByText('Aucune clé saisie').waitFor();
+await con.locator('#s-key').fill(apiKey);
+await con.getByRole('button', { name: 'Tester la connexion' }).click();
+await con.getByText(/Connexion établie/).waitFor({ timeout: 20000 });
+await con.getByText('Saisie pour cet onglet').waitFor();
+await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
+// « Réglages enregistrés » est déjà affiché depuis l'enregistrement du lien : on attend l'adresse dans le document.
+for (let i = 0; i < 40 && !(await api(`/docs/${dsiId}/tables/Reglages/records`)).records.some(r => r.fields.Cle === 'gristUrl' && r.fields.Valeur === GRIST); i++) await page.waitForTimeout(250);
+assert.ok((await api(`/docs/${dsiId}/tables/Reglages/records`)).records.some(r => r.fields.Cle === 'gristUrl' && r.fields.Valeur === GRIST), 'adresse de l’instance enregistrée');
+await page.waitForTimeout(800);
+assert.ok(!JSON.stringify(await api(`/docs/${dsiId}/tables/Reglages/records`)).includes(apiKey), 'clé jamais écrite');
+await con.getByRole('button', { name: 'Lancer la collecte' }).waitFor();
+const probeTodoZ = await con.locator('.todo-list').first().locator('li').allTextContents();
+assert.equal(probeTodoZ.length, 4, 'compte allumé : les quatre gestes reviennent');
+assert.match((await con.locator('.copy-details code').first().textContent()).trim(), /account=inventaire%40dsi\.example/);
+await page.setViewportSize({ width: 1440, height: 1700 });
+await shot(page, 'planz-compte-allume');
+await page.setViewportSize({ width: 1440, height: 900 });
+await con.locator('#s-account').uncheck();
+await con.getByText('Coupé', { exact: true }).waitFor({ timeout: 20000 });
+assert.ok(!/account=/.test((await con.locator('.copy-details code').first().textContent()).trim()), 'recoupé : l’adresse de la probe redevient sans compte');
+assert.equal(await con.locator('#s-dsi').inputValue(), SERVICE_ACCOUNT, 'l’adresse du compte reste enregistrée');
+step('A bis. plan Z : compte allumé (clé, test de connexion, collecte, quatre gestes), puis recoupé ; l’adresse reste enregistrée');
 
 // ======================= B. Un document d'avant 0.8 à mettre à niveau =======================
 const oldId = await api(`/workspaces/${ws.id}/docs`, { method: 'POST', body: { name: 'Supervision DSI (ancienne version)' } });
@@ -292,8 +341,7 @@ await con.locator('.key-reveal code', { hasText: 'ancienne-cle-a-garder' }).wait
 await shot(page, 'migre-cle');
 await con.getByRole('button', { name: 'J’ai copié la clé, l’effacer' }).click();
 await con.locator('.key-reveal').waitFor({ state: 'detached', timeout: 20000 });
-// La clé reste utilisable dans l'onglet : l'état le dit.
-await con.getByText('Saisie pour cet onglet').waitFor();
+// La clé reste utilisable dans l'onglet (plan Z) ; sans le compte, son état n'est pas affiché.
 // 3. Ranger ce qui reste.
 const tidyBtn = con.getByRole('button', { name: 'Ranger', exact: true });
 if (await tidyBtn.count()) { await tidyBtn.click(); await tidyBtn.waitFor({ state: 'detached', timeout: 20000 }); }

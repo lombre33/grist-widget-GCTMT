@@ -26,6 +26,12 @@ const EVENTS_SHOWN = 400;
 
 const parse = (text, fallback = null) => { try { return JSON.parse(text); } catch { return fallback; } };
 
+// Les lignes de Fiches que la console écrit pour un document connu seulement par sa probe : le résultat de la vérification sans clé
+// (public ? supprimé ?). Fiches n'est pas ouverte au formulaire : ces lignes viennent toujours de la console.
+export const ANON_SOURCE = 'sans-cle';
+// L'instance : l'adresse saisie (plan Z, une autre instance), sinon celle du formulaire de dépôt (le Grist de la DSI est celui des agents).
+export const instanceOf = s => String(s?.gristUrl || s?.shareOrigin || '').trim();
+
 export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {} }) {
   const table = async name => {
     try {
@@ -133,7 +139,10 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
     const events = await table(EVENTS_TABLE);
     const missing = Object.keys(SCHEMA).filter(k => !t[k]);
     const settings = settingsOf(t.Reglages);
-    const policy = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
+    const stored = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
+    // Sans le compte d'inventaire (réglage par défaut), son adresse ne sert nulle part : ni dans les règles, ni dans l'adresse des probes.
+    const accountMode = settings.accountMode === 'on';
+    const policy = accountMode ? stored : { ...stored, dsiAccountEmail: '' };
     const acked = {};
     for (const r of t.Alertes || []) acked[r.Cle] = { firstSeen: r.VueLe, ignored: r.Ignoree === '1' };
 
@@ -145,9 +154,10 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
       const raw = parse(r.Fiche);
       if (!raw) continue;
       try {
-        const fiche = r.Source === 'console' ? raw : cleanProbeFiche(raw);
+        const kind = r.Source === 'console' ? 'console' : r.Source === ANON_SOURCE ? 'anon' : 'probe';
+        const fiche = kind === 'probe' ? cleanProbeFiche(raw) : raw;
         if (!fiche.docId) continue;
-        (entries[fiche.docId] ||= {})[r.Source === 'console' ? 'console' : 'probe'] = fiche;
+        (entries[fiche.docId] ||= {})[kind] = fiche;
       } catch { /* fiche invalide : ignorée */ }
     }
     // Les événements de l'écoute en direct : les plus récents, rattachés à leur document.
@@ -164,9 +174,12 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
     }
     const lastInfo = parse(settings.lastCollect, null);
     const lastCollect = lastInfo?.at || rows.filter(r => r.Source === 'console').map(r => r.RecuLe).sort().pop() || null;
+    const instance = instanceOf(settings);
     return {
       mode: 'grist', docs: snap.docs, alerts: snap.alerts, policy, collectedAt: lastCollect, collecting: false, progress: null, error: null,
-      demo: settings.gristUrl === 'demo', configured: Boolean(settings.gristUrl),
+      demo: settings.gristUrl === 'demo', configured: Boolean(instance), instance,
+      // Le compte d'inventaire (plan Z, hors Grist) : coupé par défaut. Sans lui, la probe ne demande ni règles ni invitation.
+      accountMode, storedAccountEmail: stored.dsiAccountEmail || '',
       // Une clé enregistrée par une version d'avant 0.8 : lisible par tous ceux qui ouvrent ce document, à effacer.
       storedKey: Boolean(settings.apiKey),
       legacyForms: missing.length ? [] : (await legacyForms()).map(r => r.id),
@@ -182,7 +195,7 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
 
   // La source des appels avec la clé : la clé saisie pour la session (appel direct, option D), sinon la formule du document (option A).
   const keyedFetch = (s, apiKey) => {
-    if (apiKey) return makeApiFetch({ baseUrl: s.gristUrl, apiKey, fetchFn });
+    if (apiKey) return makeApiFetch({ baseUrl: instanceOf(s), apiKey, fetchFn });
     if (parse(s.formulaCollect, null)) return makeFormulaFetch({ docApi: grist.docApi, ...formulaOptions });
     return null;
   };
@@ -291,7 +304,11 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
     },
     async savePolicy(policy) {
       const t = await readAll();
-      await upsertKeyed('Politique', 'policy', 'Valeur', JSON.stringify(mergePolicy(policy)), t.Politique);
+      const s = settingsOf(t.Reglages);
+      const next = mergePolicy(policy);
+      // Compte coupé : l'adresse enregistrée est gardée telle quelle (elle resservira si on rallume le compte).
+      if (s.accountMode !== 'on') next.dsiAccountEmail = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY)).dsiAccountEmail || '';
+      await upsertKeyed('Politique', 'policy', 'Valeur', JSON.stringify(next), t.Politique);
       return load();
     },
     async setIgnored(key, ignored) {
@@ -306,9 +323,18 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
     async checkPublicAll({ now = new Date().toISOString() } = {}) {
       const { t, rows } = await consoleFiches();
       const s = settingsOf(t.Reglages);
-      if (!s.gristUrl || s.gristUrl === 'demo' || !rows.length) return { checked: 0, changed: 0 };
-      const anonFetch = makeAnonFetch({ baseUrl: s.gristUrl, fetchFn });
-      const actions = [];
+      const base = instanceOf(s);
+      // Les documents connus seulement par leur probe : vérifiés aussi, le résultat va dans une ligne « sans clé » de Fiches.
+      const known = new Set(rows.map(x => x.fiche.docId));
+      const anonRows = new Map((t.Fiches || []).filter(r => r.Source === ANON_SOURCE).map(r => [r.DocId, { row: r, fiche: parse(r.Fiche, null) }]));
+      const probeOnly = new Map();
+      for (const r of [...(t.Depots || []), ...(t.Fiches || []).filter(x => x.Source !== 'console' && x.Source !== ANON_SOURCE)]) {
+        const f = parse(r.Fiche, null);
+        if (f?.docId && !known.has(f.docId)) probeOnly.set(f.docId, { docId: f.docId, orgDomain: f.orgDomain || null });
+      }
+      if (!base || s.gristUrl === 'demo' || (!rows.length && !probeOnly.size)) return { checked: 0, changed: 0 };
+      const anonFetch = makeAnonFetch({ baseUrl: base, fetchFn });
+      const actions = []; const fresh = [];
       let checked = 0;
       for (const { row, fiche } of rows) {
         if (fiche.gone && fiche.gone.status !== 'seen') continue;
@@ -322,17 +348,31 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
         if (before.state === pub.state && before.role === pub.role && pub.state !== 'gone') continue;
         actions.push(['UpdateRecord', 'Fiches', row.id, { Fiche: JSON.stringify(next) }]);
       }
-      if (actions.length) await apply(actions);
-      await upsertKeyed('Reglages', 'lastPublicCheck', 'Valeur', JSON.stringify({ at: now, checked, changed: actions.length }), t.Reglages);
-      return { checked, changed: actions.length };
+      for (const doc of probeOnly.values()) {
+        const prev = anonRows.get(doc.docId);
+        const old = prev?.fiche || null;
+        if (old?.gone?.status === 'deleted') continue;
+        const pub = await checkPublic(anonFetch, doc, now);
+        if (!pub || pub.state === 'unknown') continue;
+        checked++;
+        const wasPublic = old?.publicAccess?.state === 'public';
+        const next = { docId: doc.docId, orgDomain: doc.orgDomain, publicAccess: pub };
+        if (pub.state === 'gone') next.gone = { status: wasPublic ? 'missing' : 'deleted', since: old?.gone?.since || now, checkedAt: now, via: 'anonymous' };
+        if (old && old.publicAccess?.state === pub.state && old.publicAccess?.role === pub.role && Boolean(old.gone) === Boolean(next.gone)) continue;
+        const value = { RecuLe: now, Fiche: JSON.stringify(next) };
+        if (prev) actions.push(['UpdateRecord', 'Fiches', prev.row.id, value]); else fresh.push({ DocId: doc.docId, Source: ANON_SOURCE, ...value });
+      }
+      if (actions.length || fresh.length) await apply([...actions, ...bulkAdd('Fiches', fresh)]);
+      await upsertKeyed('Reglages', 'lastPublicCheck', 'Valeur', JSON.stringify({ at: now, checked, changed: actions.length + fresh.length }), t.Reglages);
+      return { checked, changed: actions.length + fresh.length };
     },
     // La collecte d'un seul document (l'écoute en direct l'appelle après un changement de structure ou une déconnexion).
     async collectOne(docId, { apiKey } = {}) {
       const { t, rows } = await consoleFiches();
       const s = settingsOf(t.Reglages);
-      const fetchJson = s.gristUrl ? keyedFetch(s, apiKey) : null;
+      const fetchJson = instanceOf(s) ? keyedFetch(s, apiKey) : null;
       if (!fetchJson) throw new Error('config');
-      const anonFetch = makeAnonFetch({ baseUrl: s.gristUrl, fetchFn });
+      const anonFetch = makeAnonFetch({ baseUrl: instanceOf(s), fetchFn });
       const known = rows.find(x => x.fiche.docId === docId);
       const prefix = known?.fiche.orgDomain ? `/o/${encodeURIComponent(known.fiche.orgDomain)}` : '';
       const now = new Date().toISOString();
@@ -350,7 +390,7 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
       }
       const accountEmail = await fetchJson('/api/profile/user').then(u => u?.email || null).catch(() => null);
       const org = doc.workspace?.org || {};
-      const fiche = await collectDoc(fetchJson, { doc, workspace: doc.workspace || {}, org, gristUrl: s.gristUrl, accountEmail, anonFetch });
+      const fiche = await collectDoc(fetchJson, { doc, workspace: doc.workspace || {}, org, gristUrl: instanceOf(s), accountEmail, anonFetch });
       const value = { RecuLe: now, Fiche: JSON.stringify(fiche) };
       await apply(known ? [['UpdateRecord', 'Fiches', known.row.id, value]] : bulkAdd('Fiches', [{ DocId: docId, Source: 'console', ...value }]));
       return { docId, fiche };
@@ -361,18 +401,28 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
       if (!(await table(EVENTS_TABLE))) await apply([['AddTable', EVENTS_TABLE, EVENTS_COLUMNS.map(id => ({ id, type: 'Text' }))]]);
       await apply([['BulkAddRecord', EVENTS_TABLE, list.map(() => null), Object.fromEntries(EVENTS_COLUMNS.map(c => [c, list.map(e => String(e[c] ?? ''))]))]]);
     },
+    // Le compte d'inventaire (plan Z) : allumé avec son adresse, ou coupé. Coupé, l'adresse reste enregistrée mais ne sert plus.
+    async setAccountMode({ on, email } = {}) {
+      const t = await readAll();
+      await upsertKeyed('Reglages', 'accountMode', 'Valeur', on ? 'on' : '', t.Reglages);
+      if (on && typeof email === 'string') {
+        const stored = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
+        await upsertKeyed('Politique', 'policy', 'Valeur', JSON.stringify({ ...stored, dsiAccountEmail: email.trim() }), t.Politique);
+      }
+      return load();
+    },
     // Option A : installe la collecte par formule (tables Requetes et CleInventaire, règles d'accès, clé). Réservé aux propriétaires du document.
     async enableFormulaCollect({ apiKey, by = '' } = {}) {
       const t = await readAll();
       const s = settingsOf(t.Reglages);
-      if (!s.gristUrl || s.gristUrl === 'demo') throw new Error('config');
+      if (!instanceOf(s) || s.gristUrl === 'demo') throw new Error('config');
       const tables = ((await table('_grist_Tables')) || []).map(r => r.tableId);
       const tableRef = ((await table('_grist_Tables')) || []).find(r => r.tableId === REQ_TABLE)?.id;
       const columns = tableRef ? ((await table('_grist_Tables_column')) || []).filter(c => c.parentId === tableRef) : [];
       const resources = (await table('_grist_ACLResources')) || [];
       const rules = (await table('_grist_ACLRules')) || [];
       const keyRows = tables.includes(KEY_TABLE) ? ((await table(KEY_TABLE)) || []).map(r => r.id) : [];
-      const actions = planFormulaSetup({ gristUrl: s.gristUrl, apiKey: apiKey || null, tables, columns, resources, rules, keyRows });
+      const actions = planFormulaSetup({ gristUrl: instanceOf(s), apiKey: apiKey || null, tables, columns, resources, rules, keyRows });
       // Tout part en une fois : un changement de règles fait recharger le document (et le widget) par Grist, une deuxième écriture serait perdue.
       const flag = JSON.stringify({ since: new Date().toISOString(), by });
       const row = (t.Reglages || []).find(r => r.Cle === 'formulaCollect');
@@ -408,17 +458,17 @@ export function createGristBackend({ grist, fetchFn = fetch, formulaOptions = {}
     async collect(onChange, { apiKey } = {}) {
       const t = await readAll();
       const s = settingsOf(t.Reglages);
-      if (!s.gristUrl) throw new Error('config');
+      if (!instanceOf(s)) throw new Error('config');
       const fetchJson = s.gristUrl === 'demo' ? makeDemoFetch() : keyedFetch(s, apiKey);
       if (!fetchJson) throw new Error('key');
-      const policy = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
       const base = await load();
+      const policy = base.policy;
       const consoleRows = (t.Fiches || []).filter(r => r.Source === 'console');
       const known = consoleRows.map(r => { const f = parse(r.Fiche, {}); return { docId: r.DocId, orgDomain: f.orgDomain || null }; });
-      const anonFetch = s.gristUrl === 'demo' ? null : makeAnonFetch({ baseUrl: s.gristUrl, fetchFn });
+      const anonFetch = s.gristUrl === 'demo' ? null : makeAnonFetch({ baseUrl: instanceOf(s), fetchFn });
       const result = await collectAll(fetchJson, {
         known, anonFetch,
-        gristUrl: s.gristUrl === 'demo' ? 'https://grist.exemple.fr' : s.gristUrl, policy,
+        gristUrl: s.gristUrl === 'demo' ? 'https://grist.exemple.fr' : instanceOf(s), policy,
         onProgress: (done, total) => onChange?.({ ...base, collecting: true, progress: { done, total } }),
       });
       // Une ligne par document pour la source « console » : on met à jour la ligne existante, on ajoute les autres.

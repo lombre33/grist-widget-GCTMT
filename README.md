@@ -23,10 +23,11 @@ La DSI a un **document Grist à elle**. La console y vit comme un widget, ses do
  └───────────────────────────────┘                 └─────────────────────────────┘
 ```
 
-- **La probe fait la collecte.** Posée dans un document (accès complet), elle lit sa structure, ses widgets et leurs adresses, ses règles d'accès, ses partages et son niveau d'accès public, jamais les données, et **dépose sa fiche dans un formulaire publié du document de la DSI**. Elle montre au propriétaire les alertes de son document.
+- **La probe fait la collecte.** Posée dans un document (accès complet), elle lit sa structure, ses widgets et leurs adresses, ses règles d'accès, ses partages et son niveau d'accès public, jamais les données, et **dépose sa fiche dans un formulaire publié du document de la DSI**. Elle montre au propriétaire les alertes de son document. Le propriétaire n'a que deux gestes : ajouter le widget, puis « Envoyer maintenant » (aucune règle posée, personne à inviter).
 - **La console vérifie seule.** Tant qu'elle est ouverte, elle demande toutes les 5 minutes, sans clé, comme un visiteur anonyme, si chaque document connu est public (en lecture ou en écriture) ou supprimé.
+- **La date du dernier envoi de chaque probe** est affichée partout (vues Documents et Probes, fiche du document) : c'est la date des informations montrées. Au-delà du délai réglé (14 jours par défaut), elle passe en orange et l'alerte « Dernier envoi de la probe trop vieux » s'affiche.
 - **Règles de sécurité** : la DSI règle les gravités, les hôtes de widgets de confiance et les domaines internes. La console et la probe évaluent les mêmes règles avec le même code (`shared/rules.js`). La probe reçoit la politique dans son adresse.
-- **Options** (voir le [guide](docs/guide-mise-en-oeuvre.md), section 3) : un compte d'inventaire invité en lecteur et aveuglé par deux règles, pour voir aussi les documents sans probe. À la DINUM, seulement hors de Grist, par un collecteur planifié (la formule `REQUEST()`, qui le ferait dans Grist, y est coupée). Plus une écoute en direct et une console avec son propre serveur, toutes deux hors de Grist.
+- **Options** (voir le [guide](docs/guide-mise-en-oeuvre.md), section 3) : un compte d'inventaire invité en lecteur et aveuglé par deux règles, pour voir aussi les documents sans probe. Coupé par défaut, il s'allume dans un bloc replié des Réglages ; la console n'affiche alors ni champ de clé ni bouton de collecte. À la DINUM, seulement hors de Grist, par un collecteur planifié (la formule `REQUEST()`, qui le ferait dans Grist, y est coupée). Plus une écoute en direct et une console avec son propre serveur, toutes deux hors de Grist.
 
 ## Essayer en deux minutes
 
@@ -69,7 +70,7 @@ Testé en essais Node : le moteur de règles, la construction des fiches, la col
 Les deux widgets demandent l'accès **complet** au document où ils sont posés.
 
 - **Console** : elle crée ses tables (`Fiches`, `Depots`, `Politique`, `Alertes`, `Reglages`), y écrit les fiches et vos réglages, crée et publie le formulaire de dépôt. Elle ne lit aucun autre document par ce widget : seulement la fiche publique de chaque document (appel anonyme), et, en option, l'API avec la clé du compte d'inventaire.
-- **Probe** : elle lit la structure du document (tables `_grist_*` : pages, widgets, règles, partages), jamais les tables de données, sauf la colonne d'adresses d'une table d'appairage des règles (désactivable). Elle écrit les deux règles du compte d'inventaire (au clic d'un propriétaire) et ses propres options de widget (dernier numéro d'action vu, dernière fiche envoyée, nom saisi).
+- **Probe** : elle lit la structure du document (tables `_grist_*` : pages, widgets, règles, partages), jamais les tables de données, sauf la colonne d'adresses d'une table d'appairage des règles (désactivable). Elle écrit les deux règles du compte d'inventaire (au clic d'un propriétaire, seulement si la DSI a allumé ce compte) et ses propres options de widget (dernier numéro d'action vu, dernière fiche envoyée, nom saisi).
 
 ## Adresses que les widgets appellent
 

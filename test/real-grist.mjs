@@ -120,6 +120,12 @@ const formLink = `${GRIST}/o/${org.domain}/forms/${remote.key}/${formSection.id}
 console.log('  lien du formulaire :', formLink);
 await con.locator('#s-form').fill(formLink);
 
+// Plan Z : le compte d'inventaire s'allume à la main (replié par défaut) ; son adresse va dans l'adresse de la probe.
+assert.equal(await con.locator('#s-key').count(), 0, 'par défaut, pas de champ de clé');
+await con.locator('details.is-advanced summary').click();
+await con.locator('#s-dsi').fill(SERVICE_ACCOUNT);
+await con.locator('#s-account').check();
+await con.locator('#s-api').waitFor({ timeout: 20000 });
 await con.locator('#s-api').fill(GRIST); await con.locator('#s-key').fill(apiKey);
 await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
 await con.getByText('Réglages enregistrés').waitFor();
@@ -138,14 +144,9 @@ assert.ok(!toFiches.ok, 'le lien du formulaire ne peut pas écrire dans Fiches')
 const toDepots = await anon('Depots', forged);
 assert.ok(toDepots.ok, `dépôt dans Depots : ${toDepots.status}`);
 step(`lien du formulaire : Fiches refusée (${toFiches.status}), Depots acceptée`);
-// Le compte d'inventaire se règle dans « Règles de sécurité » : l'adresse de la probe le porte.
-await con.getByRole('button', { name: /Règles de sécurité/ }).click();
-await con.locator('#r-dsi').fill(SERVICE_ACCOUNT);
-await con.getByRole('button', { name: 'Enregistrer' }).first().click();
-await con.getByText('Règles enregistrées').waitFor();
-await con.locator('#rail').getByRole('button', { name: /Réglages/ }).click();
 const probeUrl = (await con.locator('.copy-details code').first().textContent()).trim();
 assert.match(probeUrl, /probe\/index\.html\?grist=/);
+assert.match(probeUrl, /account=/, 'compte allumé : l’adresse de la probe le porte');
 console.log('  adresse de la probe :', probeUrl.slice(0, 110) + '…');
 
 // 2. Un document existant, avec un autre widget, et la probe.

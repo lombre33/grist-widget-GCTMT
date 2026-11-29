@@ -14,6 +14,22 @@ export function cleanProbeFiche(f) {
 // Pour un document, on préfère la fiche de la console (le compte de service voit le nom, l'espace, la date) et on la complète avec celle de la probe (sa date de dernière action, ce que le compte n'a pas pu lire).
 export function mergedFiche(entry) {
   if (!entry) return null;
+  const merged = mergeSources(entry);
+  return merged && entry.anon ? withAnonymous(merged, entry.anon) : merged;
+}
+
+// La vérification sans clé de la console, pour un document connu seulement par sa probe : le niveau public le plus récent,
+// et la suppression (404) tant qu'aucune fiche de la probe n'est arrivée depuis.
+function withAnonymous(f, a) {
+  const out = { ...f };
+  if (a.publicAccess?.checkedAt && (!out.publicAccess?.checkedAt || a.publicAccess.checkedAt > out.publicAccess.checkedAt)) out.publicAccess = a.publicAccess;
+  // Vu vivant après le 404 (fiche de la probe, ou collecte du compte) : le 404 ne compte plus.
+  const lastSeen = [out.probe?.collectedAt, out.collectedAt].filter(Boolean).sort().at(-1);
+  if (a.gone && !out.gone && !(lastSeen && lastSeen > a.gone.since)) out.gone = a.gone;
+  return out;
+}
+
+function mergeSources(entry) {
   const { console: c, probe: p, events } = entry;
   // Les événements de l'écoute en direct (table Evenements), du plus récent au plus ancien.
   const withEvents = f => (events?.length ? { ...f, events } : f);
@@ -33,7 +49,7 @@ export function mergedFiche(entry) {
 const VOLATILE = new Set(['days', 'date', 'probeDate']);
 export const alertKey = a => `${a.docId}|${a.rule}|${JSON.stringify(Object.fromEntries(Object.entries(a.params || {}).filter(([k]) => !VOLATILE.has(k))))}`;
 
-// entries : { docId: { console?, probe? } } ; acked : { clé: { firstSeen, ignored } } (modifié en place pour les nouvelles alertes).
+// entries : { docId: { console?, probe?, anon? } } ; acked : { clé: { firstSeen, ignored } } (modifié en place pour les nouvelles alertes).
 export function buildSnapshot({ entries, policy, acked, now = new Date().toISOString() }) {
   const docs = Object.keys(entries).map(id => mergedFiche(entries[id])).filter(Boolean);
   const hash = policyHash(policy);

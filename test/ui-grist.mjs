@@ -32,13 +32,23 @@ await con.getByRole('button', { name: 'Créer les tables' }).click();
 await con.getByText('Formulaire créé et publié').waitFor();
 assert.equal(await con.locator('#s-form').inputValue(), '', 'le lien n’est pas inventé');
 await con.locator('#s-form').fill('https://dsi.example/forms/CLEdeLaPage123/20');
-await con.locator('#s-api').fill('demo');
-await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
-await con.getByText('Réglages enregistrés').waitFor();
+await con.getByRole('button', { name: 'Enregistrer le lien' }).click();
 await con.getByText('Dépôt reconnu : https://dsi.example').waitFor();
+// Par défaut, pas de compte d'inventaire : ni champ de clé ni bouton de collecte, et l'adresse de la probe ne nomme aucun compte.
+assert.equal(await con.locator('#s-key').count(), 0, 'pas de champ de clé par défaut');
+assert.equal(await con.locator('.btn-primary', { hasText: 'Lancer la collecte' }).count(), 0, 'pas de collecte par défaut');
 const probeUrl = await con.locator('.copy-details code').first().textContent();
 assert.match(probeUrl, /\/probe\/index\.html\?grist=https%3A%2F%2Fdsi\.example&share=CLEdeLaPage123&table=Depots&policy=/);
-console.log('console : tables créées, réglages enregistrés, adresse de la probe générée');
+assert.ok(!/account=/.test(probeUrl), 'adresse de la probe sans compte');
+console.log('console : tables créées, lien enregistré, adresse de la probe générée (sans compte)');
+// Plan Z : le compte d'inventaire, allumé à la main, ramène l'adresse de l'instance, la clé et la collecte.
+await con.locator('details.is-advanced summary').click();
+await con.locator('#s-account').check();
+await con.locator('#s-api').waitFor();
+await con.locator('#s-api').fill('demo');
+await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
+// « Réglages enregistrés » est déjà affiché depuis l'enregistrement du lien : on attend la marque du mode démonstration.
+await con.getByText('Données de démonstration').waitFor();
 
 // « Tester la connexion » dit ce qui bloque : adresse injoignable, clé refusée, ou connexion établie.
 await con.route('https://unreachable.example/**', r => r.abort());

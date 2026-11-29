@@ -9,10 +9,12 @@ Ce que le chemin par défaut fait remonter tout seul :
 | Quand | Quoi | Par qui |
 |---|---|---|
 | Chaque fois qu'un agent ouvre la page de la probe | La fiche complète du document : tables, pages, widgets et leurs adresses, règles d'accès, partages, formulaires, accès public (lecture ou écriture), adresses de la table d'appairage, dernière action | la probe, déposée par le formulaire (si la fiche a changé, ou une fois par jour) |
-| Toutes les 5 minutes, tant que la console est ouverte | Pour chaque document connu : public ou non, à quel niveau, supprimé ou non | la console, sans clé (comme un visiteur anonyme) |
+| Toutes les 5 minutes, tant que la console est ouverte | Pour chaque document connu (y compris ceux connus seulement par leur probe) : public ou non, à quel niveau, supprimé ou non | la console, sans clé (comme un visiteur anonyme) |
 | Quand un propriétaire le colle dans la probe | La liste des personnes et leurs rôles | la probe (copier-coller, limite de Grist) |
 
 Ce qu'il ne voit pas sans option : un document où aucune probe n'est posée, et un document qui change sans que personne n'ouvre la page de sa probe.
+
+**La date du dernier envoi de la probe.** Sans le compte d'inventaire, presque tout ce que la console montre d'un document vient de la dernière fiche de sa probe. Cette date est donc affichée partout : colonne « Dernier envoi de la probe » des vues Documents et Probes, case en tête de la fiche du document, et une phrase « Ces informations viennent du dernier envoi de la probe, le … ». Au-delà du délai fixé dans « Règles de sécurité » (14 jours par défaut), la date passe en orange, la vue Documents compte ces documents (filtre « Envoi trop vieux ») et l'alerte « Dernier envoi de la probe trop vieux » s'affiche (gravité « à surveiller » par défaut, réglable).
 
 ## 1. Côté DSI, une seule fois
 
@@ -29,11 +31,11 @@ Les widgets chargent `grist-plugin-api.js` depuis `https://docs.getgrist.com`. S
 
 1. Créez un document vide dans votre Grist dédié, privé à la DSI.
 2. Ajoutez un **widget personnalisé** avec l'adresse de la console, accès **complet**. La console propose « Créer les tables » : elle crée `Fiches` (collecte du compte de service), `Depots` (fiches des probes), `Politique`, `Alertes` et `Reglages`. Un document préparé par une version d'avant 0.8 se voit proposer de nouveau « Créer les tables » : seule `Depots` est ajoutée.
-3. **Le compte d'inventaire n'est pas nécessaire au chemin par défaut.** Il ne sert qu'aux options A à C (section 3). Si vous en avez déjà un, gardez-le : la probe sait lui poser ses règles.
+3. **Le compte d'inventaire n'est pas nécessaire au chemin par défaut**, et la console ne le demande pas : pas de champ de clé, pas de bouton « Lancer la collecte ». Il ne sert qu'aux options A à C (section 3) et s'allume dans le bloc replié « Compte d'inventaire et options hors Grist » en bas de « Réglages ».
 4. **Le dépôt des fiches.** Après « Créer les tables », le widget crée lui-même la page du formulaire sur la table `Depots`, la publie (bouton « Créer et publier le formulaire » pour le refaire). **Dernier geste, à la main** : Grist ne donne la clé du lien qu'à sa propre page. Sur la page « Dépôt des fiches », cliquez sur **Partager**, copiez le lien du formulaire (`…/forms/<clé>/<n>`) et collez-le dans « Lien du formulaire » de la vue « Probes ». La console en déduit l'adresse du dépôt et la clé de partage. Si Grist refuse la création, ajoutez à la main un widget **Formulaire** sur `Depots` (champs `DocId`, `RecuLe`, `Fiche`), publiez-le et collez son lien.
 
    **Pourquoi une table à part.** Qui a le lien d'un formulaire publié peut ajouter des lignes dans toutes les colonnes de sa table, sans compte. Sur `Fiches`, il pouvait écrire une fausse fiche « collectée par le compte de service ». Le formulaire est donc sur `Depots`, que la console lit toujours comme des fiches de probe (vérifié dans un vrai Grist : avec ce lien, l'écriture dans `Fiches` est refusée en 403). Si un **ancien formulaire** est encore publié sur `Fiches`, la console le signale : « Dépublier l'ancien formulaire », puis copiez la nouvelle adresse dans les probes (les probes d'avant 0.8 déposaient dans `Fiches`).
-5. **Les règles.** Vue « Règles de sécurité » : hôtes de widgets de confiance (`.exemple.fr` couvre les sous-domaines), domaines internes, gravité de chaque règle, et l'adresse du compte d'inventaire si vous utilisez une option qui en a besoin.
+5. **Les règles.** Vue « Règles de sécurité » : hôtes de widgets de confiance (`.exemple.fr` couvre les sous-domaines), domaines internes, gravité de chaque règle, délai au-delà duquel le dernier envoi d'une probe est trop vieux.
 6. **L'adresse de la probe** est affichée dans la vue « Probes » : elle contient l'adresse du dépôt, la clé de partage et vos règles. **Quand vous changez les règles, copiez de nouveau l'adresse** dans les probes (limite de la V0.5, voir le backlog).
 
 La clé de partage du formulaire est le seul secret de la probe : elle ne permet que de déposer une fiche. Elle est visible de qui lit la configuration du widget dans un document : ne la réutilisez pas ailleurs, et republiez le formulaire si elle fuit. Quelqu'un qui la connaît peut déposer une fiche inventée dans `Depots` : la console écarte les champs inconnus, la traite comme une fiche de probe (déclarée, jamais comme une collecte du compte de service) et ne traite que des fiches, jamais de données.
@@ -49,9 +51,9 @@ La console, ouverte dans le document de la DSI, vérifie **toutes les 5 minutes,
 ## 2. Côté propriétaire du document
 
 1. Ajoutez un **widget personnalisé** sur une page de table souvent active (la probe date la dernière action quand la page est ouverte). Collez l'adresse reçue de la DSI (celle de la vue « Probes » de la console), choisissez l'accès **complet**.
-2. Cliquez sur **Envoyer maintenant** : la probe dit vers quel Grist part la fiche, puis la dépose. C'est tout pour le chemin par défaut.
+2. Cliquez sur **Envoyer maintenant** : la probe dit vers quel Grist part la fiche, puis la dépose. C'est tout : la probe ne pose aucune règle et ne demande d'inviter personne.
 
-Les étapes 3 à 5 ne servent que si la DSI utilise le compte d'inventaire (options A à C de la section 3) :
+Les étapes 3 à 5 n'apparaissent que si la DSI a allumé le compte d'inventaire (options A à C de la section 3) ; l'adresse de la probe porte alors l'adresse du compte :
 
 3. Onglet **Installation**, étape 1 : cliquez sur **Activer l'inventaire**. La probe crée deux règles avancées pour le compte d'inventaire : ses lignes sont masquées, et il peut voir les règles d'accès.
 4. Étape 2 : copiez l'adresse du compte, ouvrez **Partager** et invitez-la en **Lecteur**. L'invitation n'est proposée qu'après l'étape 1 : tant que les règles n'existent pas, le compte verrait les données.
@@ -84,7 +86,7 @@ Pourquoi la clé ne peut pas servir depuis le widget : Grist refuse volontaireme
 
 Invitez-le en **Lecteur**, jamais en propriétaire ni éditeur (un propriétaire contourne les règles). De préférence un **compte de service natif** de Grist : pas de boîte aux lettres, une clé qui expire, rattaché à l'agent de la DSI qui le crée. Sur le Grist de la DINUM, il se crée **depuis l'interface de Grist** (un menu le propose). Ailleurs, si l'instance a la route (`GRIST_ENABLE_SERVICE_ACCOUNTS`) sans l'écran : `GRIST_URL=https://<hôte> GRIST_USER_KEY=<votre clé API> npm run service-account`. Sur une instance sans comptes natifs : un compte classique (par exemple `inventaire@dsi.gouv.fr`) et sa clé API.
 
-Son adresse (`…@serviceaccounts.invalid` pour un compte natif) va dans la vue « Règles de sécurité » de la console : la probe la reçoit dans son adresse et pose les règles qui l'aveuglent. Sa clé ne va **jamais** dans un document, sauf l'exception de l'option A : en secret du collecteur (B, C), ou saisie dans la console le temps d'une session (D). Une version d'avant 0.8 la gardait dans `Reglages` : la console le signale et propose de l'effacer.
+Il s'allume dans « Réglages », bloc replié « Compte d'inventaire et options hors Grist » : son adresse (`…@serviceaccounts.invalid` pour un compte natif), la case « Utiliser le compte d'inventaire », puis l'instance, la clé (le temps de la session), « Tester la connexion » et les commandes du collecteur et de l'écoute. Allumé, la probe reçoit l'adresse du compte dans la sienne et propose de poser les règles qui l'aveuglent et de l'inviter. Coupé, l'adresse reste enregistrée mais ne sort plus nulle part : recopiez alors l'adresse de la probe dans les documents. Sa clé ne va **jamais** dans un document, sauf l'exception de l'option A : en secret du collecteur (B, C), ou saisie dans la console le temps d'une session (D). Une version d'avant 0.8 la gardait dans `Reglages` : la console le signale et propose de l'effacer.
 
 ### A. Collecte par formule (dans Grist, impossible à la DINUM)
 
@@ -143,7 +145,7 @@ L'onglet « Ce que la DSI voit » de la probe le dit en clair à l'agent.
 
 ## 5. Vérifier sur une instance de test (dix minutes)
 
-Ces points n'ont été essayés que contre des réponses simulées. Dans un document de test, avec la probe posée :
+Chemin par défaut : posez la probe, cliquez sur « Envoyer maintenant », et vérifiez que le document apparaît dans la console avec la date du dernier envoi (point 5 ci-dessous). Les points 1 à 4 et 6 ne concernent que le compte d'inventaire (allumé dans « Réglages »). Dans un document de test, avec la probe posée :
 
 1. Cliquez sur **Activer l'inventaire**, puis ouvrez « Règles d'accès » de Grist : deux règles au mémo « Ground Control : compte d'inventaire » doivent exister, la première **avant** la règle par défaut.
 2. Invitez le compte en lecteur, ouvrez le document avec lui (ou « Voir en tant que ») : les tables doivent apparaître **vides**, avec leurs colonnes. Si les tables disparaissent ou si les lignes restent lisibles, la condition `rec.id > 0` est à revoir (`probe/acl.js`, `ruleFormulas`).

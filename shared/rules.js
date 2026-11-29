@@ -58,7 +58,7 @@ export const DEFAULT_POLICY = Object.freeze({
     'inactive': { enabled: true, severity: 'info' },
     'probe-removed': { enabled: true, severity: 'warn' },
     'probe-disabled': { enabled: true, severity: 'warn' },
-    'probe-silent': { enabled: true, severity: 'info' },
+    'probe-silent': { enabled: true, severity: 'warn' },
     'probe-outdated': { enabled: true, severity: 'info' },
     'doc-gone': { enabled: true, severity: 'warn' },
     'account-lost': { enabled: true, severity: 'warn' },

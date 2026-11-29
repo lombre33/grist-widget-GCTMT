@@ -59,6 +59,8 @@ async function consoleCall(path, options = {}) {
 
 // ---------- Collecte et envoi ----------
 const accountEmail = () => (S.cfg?.account || S.policy?.dsiAccountEmail || '').trim().toLowerCase();
+// Le compte d'inventaire est facultatif (plan Z, hors Grist) : la probe ne demande règles et invitation que si la DSI lui a donné une adresse.
+const accountUsed = () => validAccountEmail(accountEmail());
 
 const persist = createPersist({ grist: window.grist });
 
@@ -237,6 +239,7 @@ function installState() {
 function statusOf() {
   if (!S.cfg?.mode) return 'noConsole';
   if (!S.owner) return 'partial';
+  if (!accountUsed()) return S.send?.ok ? 'active' : 'todo';
   const { rules, invited } = installState();
   return rules?.complete && invited?.role === 'viewers' && S.send?.ok ? 'active' : 'todo';
 }
@@ -299,22 +302,23 @@ function renderSetup() {
   if (!S.cfg.mode) return [renderConfigForm()];
   if (!S.owner) out.push(note('warn', t('p.notOwner')));
   const { email, rules, invited } = installState();
-  if (!validAccountEmail(email)) out.push(note('warn', t('p.noAccount')));
   const nameInput = h('input', { id: 'p-name', type: 'text', maxlength: '120', autocomplete: 'off', placeholder: t('p.name.placeholder'), value: S.persisted?.name || '', 'aria-label': t('p.name.label') });
   out.push(h('section', { class: 'p-name' }, ...sectionHead({ tag: 'h2', cls: 'sec-head p-field-head', title: t('p.name.label'), hint: t('p.name.help'), hintLabel: t('p.help') }),
     h('div', { class: 'p-name-row' }, nameInput,
       h('button', { class: 'btn btn-sm', disabled: S.busy, on: { click: () => saveName(nameInput.value) } }, icon('check', { size: 14 }), t('p.name.save')))));
-  out.push(...sectionHead({ title: t('p.setup.title'), hint: t('p.setup.intro'), hintLabel: t('p.help') }));
-  const can = S.owner && validAccountEmail(email);
+  const withAccount = accountUsed();
+  out.push(...sectionHead({ title: t('p.setup.title'), hint: t(withAccount ? 'p.setup.introAccount' : 'p.setup.intro'), hintLabel: t('p.help') }));
+  const can = S.owner && withAccount;
   const rulesDone = Boolean(rules?.complete);
   const invitedOk = invited?.role === 'viewers';
+  let n = 0;
 
-  out.push(step(1, 'p.step1', { done: rulesDone, locked: !can },
+  if (withAccount) out.push(step(++n, 'p.step1', { done: rulesDone, locked: !can },
     h('p', {}, rulesDone ? t('p.step1.done') : t('p.step1.help', { email: email || '…' })),
     rules && !rulesDone && (rules.hideRows || rules.seeRules) ? h('p', {}, t('p.step1.partial')) : null,
     !rulesDone ? h('div', { class: 'p-actions' }, h('button', { class: 'btn btn-primary', disabled: !can || S.busy, on: { click: installRules } }, icon('wand'), t('p.step1.do'))) : null));
 
-  out.push(step(2, 'p.step2', { done: invitedOk, locked: !rulesDone },
+  if (withAccount) out.push(step(++n, 'p.step2', { done: invitedOk, locked: !rulesDone },
     h('p', {}, !rulesDone ? t('p.step2.locked') : invitedOk ? t('p.step2.done') : t('p.step2.help')),
     invited && !invitedOk ? h('p', {}, chip('warn', 'alert', t('p.step2.wrongRole', { role: t(`role.${invited.role}`) }))) : null,
     rulesDone ? h('div', { class: 'p-actions' },
@@ -330,13 +334,13 @@ function renderSetup() {
       hint: t('p.attr.help', { tables: attrs.map(a => `${a.tableId} (${a.lookupColId})`).join(', ') }), hintLabel: t('p.help') });
     out.push(h('section', { class: 'p-name p-attr' }, attrHead, attrHelp,
       on && S.fiche.attributeUsers ? h('p', { class: 'help' }, S.fiche.attributeUsers.map(a => t('p.attr.read', { n: a.emails.length, table: a.table })).join(' ')) : null,
-      on ? attrAccountState() : null));
+      on && withAccount ? attrAccountState() : null));
   }
 
   // Les personnes : lues par la session de la personne si le navigateur l'envoie, sinon importées à la main.
   const access = S.fiche?.access;
   const pasted = h('textarea', { id: 'p-import', rows: '4', spellcheck: 'false', placeholder: '{"users": [ … ]}' });
-  out.push(step(3, 'p.people', { done: Boolean(access), locked: false },
+  out.push(step(++n, 'p.people', { done: Boolean(access), locked: false },
     h('p', {}, access ? (access.via === 'import' ? t('p.people.imported', { date: fmtDate(access.importedAt), n: access.users.length }) : t('p.people.session', { n: access.users.length })) : t('p.people.help')),
     h('div', { class: 'p-actions' },
       S.base ? h('a', { class: 'btn btn-sm', href: `${S.base}/access`, target: '_blank', rel: 'noopener noreferrer' }, icon('external', { size: 14 }), t('p.people.open')) : null,
@@ -346,7 +350,7 @@ function renderSetup() {
       h('div', { class: 'p-actions' }, h('button', { class: 'btn btn-sm btn-primary', disabled: S.busy, on: { click: () => importAccess(pasted.value) } }, icon('check', { size: 14 }), t('p.people.import'))),
       S.importError ? h('p', { class: 'p-note is-error', role: 'alert' }, S.importError) : null)));
 
-  out.push(step(4, 'p.step3', { done: Boolean(S.send?.ok), locked: false },
+  out.push(step(++n, 'p.step3', { done: Boolean(S.send?.ok), locked: false },
     S.send?.ok ? h('p', {}, t('p.step3.done', { date: fmtDate(S.send.at) })) : h('p', {}, t('p.step3.help')),
     !sendAllowed() ? h('p', { class: 'help' }, t('p.step3.consent', { host: sendHost() })) : null,
     S.send && !S.send.ok ? h('p', {}, chip('critical', 'alert', t('p.step3.failed', { reason: S.send.reason }))) : null,
@@ -401,4 +405,4 @@ render();
 run();
 setInterval(() => { if (!S.busy) run(); }, POLL_MS);
 // L'invitation se fait dans un autre onglet : on revérifie vite tant que l'étape 2 n'est pas faite.
-setInterval(() => { if (!S.busy && S.tab === 'setup' && S.owner && installState().rules?.complete && installState().invited?.role !== 'viewers') run(); }, 15000);
+setInterval(() => { if (!S.busy && S.tab === 'setup' && S.owner && accountUsed() && installState().rules?.complete && installState().invited?.role !== 'viewers') run(); }, 15000);
