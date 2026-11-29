@@ -4,6 +4,8 @@ Constaté sur l'image officielle `gristlabs/grist` (29/11/2026), avec deux utili
 
 Pas encore vérifié sur le Grist de la DINUM (version et réglages d'hébergement peuvent différer).
 
+Pistes pour aller plus loin (webhooks, comptes natifs, accès public, collecte planifiée…) : [pistes-acces.md](pistes-acces.md).
+
 ## ✅ Accessible
 
 **Au compte d'inventaire, par l'API :**
