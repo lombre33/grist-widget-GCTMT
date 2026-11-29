@@ -4,6 +4,7 @@ import { h } from '../kit/js/dom.js';
 import { I18n } from '../kit/js/i18n.js';
 import { Theme } from '../kit/js/theme.js';
 import { icon } from '../shared/icons.js';
+import { sectionHead } from '../shared/ui.js';
 import { RULE_STRINGS, alertText } from '../shared/rules-i18n.js';
 import { evaluate, mergePolicy, countBySeverity, SEVERITIES } from '../shared/rules.js';
 import { decodePolicy, policyHash } from '../shared/policy-url.js';
@@ -262,7 +263,7 @@ function renderTabs() {
   const tabs = ['alerts', 'setup', 'about'];
   const crit = S.alerts.filter(a => a.severity === 'critical').length;
   return h('div', { class: 'p-tabs', role: 'tablist' }, tabs.map(k => h('button', { class: 'p-tab', role: 'tab', 'aria-selected': S.tab === k, on: { click: () => { S.tab = k; render(); } } },
-    t(`p.tab.${k}`), k === 'alerts' && S.alerts.length ? ` (${S.alerts.length})` : '', k === 'alerts' && crit ? h('span', { class: 'sr-only' }, ` — ${crit} ${t('sev.critical')}`) : null)));
+    t(`p.tab.${k}`), k === 'alerts' && S.alerts.length ? h('span', { class: `count-pill${crit ? ' is-critical' : ' is-warn'}` }, h('span', { class: 'sr-only' }, ' ('), String(S.alerts.length), h('span', { class: 'sr-only' }, ')')) : '', k === 'alerts' && crit ? h('span', { class: 'sr-only' }, ` — ${crit} ${t('sev.critical')}`) : null)));
 }
 
 function renderAlerts() {
@@ -274,8 +275,8 @@ function renderAlerts() {
     out.push(h('div', { class: 'card empty' }, icon('check', { size: 28 }), t('p.alerts.none')));
     return out;
   }
-  out.push(h('p', { class: 'p-lead' }, t('p.alerts.count', { n: S.alerts.length }), ' ', t('p.alerts.hint')));
-  out.push(h('div', { class: 'card' }, S.alerts.map(a => h('div', { class: 'alert-row' },
+  out.push(...sectionHead({ title: t('p.alerts.count', { n: S.alerts.length }), hint: t('p.alerts.hint'), hintLabel: t('p.help') }));
+  out.push(h('div', { class: 'card' }, S.alerts.map(a => h('div', { class: `alert-row sev-${a.severity}` },
     h('span', { class: 'alert-sev' }, chip(a.severity, SEV_ICON[a.severity], t(`sev.${a.severity}`))),
     h('span', { class: 'alert-title' }, t(`rule.${a.rule}.name`)), h('span', {}),
     h('span', { class: 'alert-text' }, alertText(t, a))))));
@@ -299,10 +300,11 @@ function renderSetup() {
   if (!S.owner) out.push(note('warn', t('p.notOwner')));
   const { email, rules, invited } = installState();
   if (!validAccountEmail(email)) out.push(note('warn', t('p.noAccount')));
-  out.push(h('p', { class: 'p-lead' }, t('p.setup.intro')));
-  const nameInput = h('input', { id: 'p-name', type: 'text', maxlength: '120', autocomplete: 'off', placeholder: t('p.name.placeholder'), value: S.persisted?.name || '' });
-  out.push(h('section', { class: 'p-name' }, h('label', { for: 'p-name' }, t('p.name.label')), h('div', { class: 'p-name-row' }, nameInput,
-    h('button', { class: 'btn btn-sm', disabled: S.busy, on: { click: () => saveName(nameInput.value) } }, icon('check', { size: 14 }), t('p.name.save'))), h('p', { class: 'help' }, t('p.name.help'))));
+  const nameInput = h('input', { id: 'p-name', type: 'text', maxlength: '120', autocomplete: 'off', placeholder: t('p.name.placeholder'), value: S.persisted?.name || '', 'aria-label': t('p.name.label') });
+  out.push(h('section', { class: 'p-name' }, ...sectionHead({ tag: 'h2', cls: 'sec-head p-field-head', title: t('p.name.label'), hint: t('p.name.help'), hintLabel: t('p.help') }),
+    h('div', { class: 'p-name-row' }, nameInput,
+      h('button', { class: 'btn btn-sm', disabled: S.busy, on: { click: () => saveName(nameInput.value) } }, icon('check', { size: 14 }), t('p.name.save')))));
+  out.push(...sectionHead({ title: t('p.setup.title'), hint: t('p.setup.intro'), hintLabel: t('p.help') }));
   const can = S.owner && validAccountEmail(email);
   const rulesDone = Boolean(rules?.complete);
   const invitedOk = invited?.role === 'viewers';
@@ -324,9 +326,9 @@ function renderSetup() {
   const attrs = S.fiche?.acl?.attributes || [];
   if (attrs.length) {
     const on = !S.persisted?.noAttributes;
-    out.push(h('section', { class: 'p-name' },
-      h('label', { class: 'p-switch' }, h('input', { type: 'checkbox', checked: on, disabled: S.busy, on: { change: e => toggleAttributes(e.target.checked) } }), ' ', t('p.attr.label')),
-      h('p', { class: 'help' }, t('p.attr.help', { tables: attrs.map(a => `${a.tableId} (${a.lookupColId})`).join(', ') })),
+    const [attrHead, attrHelp] = sectionHead({ tag: 'span', cls: 'sec-head p-field-head', title: h('label', { class: 'p-switch' }, h('input', { type: 'checkbox', checked: on, disabled: S.busy, on: { change: e => toggleAttributes(e.target.checked) } }), ' ', t('p.attr.label')),
+      hint: t('p.attr.help', { tables: attrs.map(a => `${a.tableId} (${a.lookupColId})`).join(', ') }), hintLabel: t('p.help') });
+    out.push(h('section', { class: 'p-name p-attr' }, attrHead, attrHelp,
       on && S.fiche.attributeUsers ? h('p', { class: 'help' }, S.fiche.attributeUsers.map(a => t('p.attr.read', { n: a.emails.length, table: a.table })).join(' ')) : null,
       on ? attrAccountState() : null));
   }
@@ -345,7 +347,7 @@ function renderSetup() {
       S.importError ? h('p', { class: 'p-note is-error', role: 'alert' }, S.importError) : null)));
 
   out.push(step(4, 'p.step3', { done: Boolean(S.send?.ok), locked: false },
-    h('p', {}, S.send?.ok ? t('p.step3.done', { date: fmtDate(S.send.at) }) : t('p.step3.help')),
+    S.send?.ok ? h('p', {}, t('p.step3.done', { date: fmtDate(S.send.at) })) : h('p', {}, t('p.step3.help')),
     !sendAllowed() ? h('p', { class: 'help' }, t('p.step3.consent', { host: sendHost() })) : null,
     S.send && !S.send.ok ? h('p', {}, chip('critical', 'alert', t('p.step3.failed', { reason: S.send.reason }))) : null,
     h('div', { class: 'p-actions' }, h('button', { class: 'btn', disabled: S.busy || !S.fiche, on: { click: sendNow } }, icon('probe'), t('p.step3.do')))));
@@ -379,11 +381,17 @@ function renderFoot() {
 
 function render() {
   const root = document.getElementById('root');
+  // La probe se redessine d'elle-même (relecture périodique) : ce que la personne est en train de taper ne doit pas se perdre.
+  const typing = document.activeElement?.id && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) ? document.activeElement : null;
+  const kept = [...root.querySelectorAll('input[id], textarea[id]')].filter(el => el.type !== 'checkbox' && el.value !== el.defaultValue).map(el => [el.id, el.value]);
+  const caret = typing ? [typing.id, typing.selectionStart, typing.selectionEnd] : null;
   const body = S.tab === 'setup' ? renderSetup() : S.tab === 'about' ? renderAbout() : renderAlerts();
   root.replaceChildren(
     renderHead(), renderTabs(),
     h('main', { class: 'p-body' }, S.error ? note('error', S.error) : null, ...(S.fiche || !S.busy ? body : [])),
     renderFoot());
+  for (const [id, value] of kept) { const el = document.getElementById(id); if (el) el.value = value; }
+  if (caret) { const el = document.getElementById(caret[0]); if (el) { el.focus(); try { el.setSelectionRange(caret[1], caret[2]); } catch { /* type sans curseur */ } } }
 }
 
 // ---------- Démarrage ----------

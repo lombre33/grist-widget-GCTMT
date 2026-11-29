@@ -3,20 +3,27 @@
 // Une écriture d'option est une action du document : on n'écrit que si la valeur change, et la probe compte son propre coup (voir expectedAfterWrite).
 export const OPTION_KEY = 'gc';
 
+// Constat (essai réel 0.10) : une option posée par le widget reste un brouillon de Grist tant que personne ne clique « Enregistrer » sur la section ;
+// au rechargement du document (par exemple après « Activer l'inventaire », qui change les règles d'accès), elle est perdue.
+// On écrit donc aux deux endroits, datés, et on relit le plus récent des deux.
 export function createPersist({ grist, storage } = {}) {
   const local = () => { try { return storage ?? globalThis.localStorage ?? null; } catch { return null; } };
+  const at = v => (v && typeof v === 'object' && Date.parse(v._at)) || 0;
   return {
     async read() {
-      try {
-        const v = await grist?.getOption?.(OPTION_KEY);
-        if (v && typeof v === 'object') return v;
-      } catch { /* options indisponibles */ }
-      try { return JSON.parse(local()?.getItem(OPTION_KEY) || 'null') || {}; } catch { return {}; }
+      let fromOptions = null, fromLocal = null;
+      try { const v = await grist?.getOption?.(OPTION_KEY); if (v && typeof v === 'object') fromOptions = v; } catch { /* options indisponibles */ }
+      try { const v = JSON.parse(local()?.getItem(OPTION_KEY) || 'null'); if (v && typeof v === 'object') fromLocal = v; } catch { /* stockage refusé */ }
+      if (fromOptions && fromLocal) return at(fromLocal) > at(fromOptions) ? fromLocal : fromOptions;
+      return fromOptions || fromLocal || {};
     },
-    // Rend 'document', 'navigateur' ou null selon l'endroit où la valeur a pu être gardée.
+    // Rend 'document', 'navigateur', 'les deux' ou null selon l'endroit où la valeur a pu être gardée.
     async write(value) {
-      try { await grist.setOption(OPTION_KEY, value); return 'document'; } catch { /* lecture seule ou indisponible */ }
-      try { local().setItem(OPTION_KEY, JSON.stringify(value)); return 'navigateur'; } catch { return null; }
+      if (value && typeof value === 'object') value._at = new Date().toISOString();
+      let doc = false, nav = false;
+      try { await grist.setOption(OPTION_KEY, value); doc = true; } catch { /* lecture seule ou indisponible */ }
+      try { local().setItem(OPTION_KEY, JSON.stringify(value)); nav = true; } catch { /* stockage refusé */ }
+      return doc && nav ? 'les deux' : doc ? 'document' : nav ? 'navigateur' : null;
     },
   };
 }

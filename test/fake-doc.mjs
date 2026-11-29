@@ -27,6 +27,12 @@ export function makeFakeDoc() {
           results.push({ sectionRef: id, viewRef }); continue;
         }
         if (kind === 'UpdateRecord' && name === '_grist_Views') { meta('_grist_Views', ['name']); continue; }
+        // Retirer une page : ses sections et sa ligne de _grist_Pages partent avec elle (les données restent dans la table).
+        if (kind === 'RemoveRecord' && name === '_grist_Views') {
+          const sec = tables.get('_grist_Views_section'); if (sec) sec.rows = sec.rows.filter(r => r.parentId !== a);
+          const pg = tables.get('_grist_Pages'); if (pg) pg.rows = pg.rows.filter(r => r.viewRef !== a);
+          continue;
+        }
         if (kind === 'AddRecord' && name === '_grist_Shares') {
           const sh = meta('_grist_Shares', ['linkId', 'options']); const id = sh.next++; sh.rows.push({ id, ...b }); results.push(id); continue;
         }

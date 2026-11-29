@@ -73,3 +73,12 @@ Bruit attendu : la vérification anonyme fait apparaître dans la console du nav
 ## Pas couvert
 
 Une instance au CORS fermé, un Grist hébergé ou de version différente (celui de la DINUM). Le bouton « Tester la connexion » de la console dit lequel de ces cas bloque.
+
+## Le parcours complet, avec captures (0.10)
+
+`npm run test:parcours`, sur le Grist de `test:real` (port 8484). Il déroule la console et la probe comme une personne qui les découvre, et enregistre une capture de chaque écran (dossier `SHOTS`, par défaut `/tmp/shots/parcours`) :
+
+- **A. document neuf** : la console s'ouvre sur Réglages avec une seule action ; « Créer les tables » ne laisse dans la barre de gauche que la console et « Dépôt des fiches » (les tables sont dans Données brutes) ; un second « Créer et publier le formulaire » ne recrée rien ; après un aller-retour vers une autre page, la console revient sur Réglages ; « Tester la connexion » répond à chaque clic (adresse manquante, clé manquante, connexion établie) et l'état de la clé est affiché ; la probe s'installe en quatre gestes et garde le nom saisi après le rechargement qui suit « Activer l'inventaire » ;
+- **B. document d'avant 0.8** : « Ajouter Depots » (rien n'est recréé), puis une seule liste : dépublier l'ancien formulaire (sa page part avec), voir et copier la clé avant de l'effacer, ranger. À la fin, la barre de gauche ne garde que la console et le formulaire, les copies vides (Depots2…) sont supprimées, une copie qui contient des lignes est gardée, et toutes les fiches restent.
+
+Constat de cet essai : une option posée par un widget (`grist.setOption`) reste un brouillon tant que personne ne clique « Save » sur la section, et se perd au rechargement du document. La probe écrit donc aussi dans le stockage du navigateur et relit le plus récent des deux (`probe/persist.js`).

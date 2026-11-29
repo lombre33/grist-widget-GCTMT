@@ -98,7 +98,7 @@ console.log('probe : fiche déposée une seule fois, alertes affichées avec la 
 await con.reload();
 await con.getByRole('button', { name: /Probes/ }).click();
 await con.locator('section[data-group="ok"] tr[data-track="ok"]').first().waitFor();
-await con.getByText('Suivis (1)').waitFor();
+await con.locator('section[data-group="ok"] .count-pill', { hasText: '1' }).waitFor();
 // Les documents de démonstration sans les règles du compte sont « à traiter » (compte non aveugle).
 assert.ok(await con.locator('section[data-group="act"] tr[data-track="account-open"]').count() >= 1, 'compte non aveugle signalé');
 await con.screenshot({ path: '/tmp/shots/ui-suivi.png', fullPage: true }).catch(() => {});

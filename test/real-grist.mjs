@@ -142,7 +142,8 @@ step(`lien du formulaire : Fiches refusée (${toFiches.status}), Depots accepté
 await con.getByRole('button', { name: /Règles de sécurité/ }).click();
 await con.locator('#r-dsi').fill(SERVICE_ACCOUNT);
 await con.getByRole('button', { name: 'Enregistrer' }).first().click();
-await con.getByRole('button', { name: /Probes/ }).click();
+await con.getByText('Règles enregistrées').waitFor();
+await con.locator('#rail').getByRole('button', { name: /Réglages/ }).click();
 const probeUrl = (await con.locator('.copy-details code').first().textContent()).trim();
 assert.match(probeUrl, /probe\/index\.html\?grist=/);
 console.log('  adresse de la probe :', probeUrl.slice(0, 110) + '…');
@@ -235,8 +236,10 @@ await con2.getByText('Document agent').first().waitFor({ timeout: 30000 }).catch
 await con2.getByRole('button', { name: /Probes/ }).click();
 await con2.locator('section[data-group="ok"] tr[data-track="ok"]').first().waitFor({ timeout: 20000 });
 step('console : la probe est listée dans le suivi');
-// Après un rechargement, la clé (gardée en mémoire seulement) est à saisir de nouveau.
+// Après un rechargement, la clé (gardée en mémoire seulement) est à saisir de nouveau, et l'écran le dit.
+await con2.locator('#rail').getByRole('button', { name: /Réglages/ }).click();
 assert.equal(await con2.locator('#s-key').inputValue(), '');
+await con2.getByText('Aucune clé saisie').waitFor();
 await con2.locator('.btn-primary', { hasText: 'Lancer la collecte' }).click();
 await con2.getByText(/Saisissez la clé du compte de service/).first().waitFor({ timeout: 10000 });
 await con2.locator('#s-key').fill(apiKey);
@@ -296,9 +299,12 @@ const oldPost = () => fetch(`${GRIST}/o/${org.domain}/api/s/${oldKey}/tables/Fic
 const before = await oldPost();
 console.log('  ancien formulaire sur Fiches, avant :', before.status);
 assert.ok(before.ok, 'l’ancien formulaire laissait bien écrire dans Fiches');
-await con2.getByRole('button', { name: /Probes/ }).click();
+await con2.locator('#rail').getByRole('button', { name: /Réglages/ }).click();
 await con2.getByText(/encore enregistrée dans la table Reglages/).waitFor({ timeout: 20000 });
-await con2.getByRole('button', { name: 'Effacer la clé enregistrée' }).click();
+// Avant d'effacer, la clé est montrée pour être copiée ; l'effacement demande une seconde confirmation.
+await con2.getByRole('button', { name: 'Voir la clé pour la copier, puis l’effacer' }).click();
+await con2.locator('.key-reveal code', { hasText: 'ancienne-cle-essai' }).waitFor();
+await con2.getByRole('button', { name: 'J’ai copié la clé, l’effacer' }).click();
 await con2.getByText(/encore enregistrée dans la table Reglages/).waitFor({ state: 'detached', timeout: 20000 });
 assert.ok(!JSON.stringify(await api(`/docs/${dsi.docId}/tables/Reglages/records`)).includes('ancienne-cle-essai'), 'clé effacée');
 step('console : une ancienne clé dans Reglages est signalée et effacée');
@@ -310,6 +316,9 @@ const after = await oldPost();
 console.log('  ancien formulaire sur Fiches, après dépublication :', after.status);
 assert.ok(!after.ok, 'l’ancien formulaire n’écrit plus dans Fiches');
 assert.ok((await anon('Depots', forged)).ok, 'le nouveau formulaire marche toujours');
+const viewsLeft = (await api(`/docs/${dsi.docId}/tables/_grist_Views_section/records`)).records.filter(r => r.fields.parentId === old.viewRef);
+assert.equal(viewsLeft.length, 0, 'la page de l’ancien formulaire est retirée');
+assert.ok((await api(`/docs/${dsi.docId}/tables/Fiches/records`)).records.length > 0, 'les fiches restent');
 step(`console : l’ancien formulaire est dépublié (${before.status} → ${after.status}), le nouveau reste ouvert`);
 
 const err = await con2.locator('#notice').textContent().catch(() => '');

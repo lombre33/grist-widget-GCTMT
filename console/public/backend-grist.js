@@ -52,6 +52,75 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
     return (sections || []).filter(r => r.tableRef === fiches.id && r.parentKey === 'form' && parse(r.shareOptions, {})?.publish);
   }
 
+  // Les formulaires (sections « form ») posés sur Depots, avec leur page : pour ne pas en recréer un, et repérer les doublons.
+  async function depotsForms() {
+    const [tables, sections, pages, views] = await Promise.all([table('_grist_Tables'), table('_grist_Views_section'), table('_grist_Pages'), table('_grist_Views')]);
+    const depots = (tables || []).find(r => r.tableId === 'Depots');
+    if (!depots) return [];
+    return (sections || []).filter(r => r.tableRef === depots.id && r.parentKey === 'form').map(r => {
+      const page = (pages || []).find(p => p.viewRef === r.parentId);
+      const view = (views || []).find(v => v.id === r.parentId);
+      const viewSections = (sections || []).filter(x => x.parentId === r.parentId);
+      return { id: r.id, viewRef: r.parentId, pageId: page?.id ?? null, shareRef: page?.shareRef || null, name: view?.name || '', published: Boolean(parse(r.shareOptions, {})?.publish), alone: viewSections.length === 1 };
+    }).sort((a, b) => a.id - b.id);
+  }
+
+  // Les pages de formulaire Depots en trop : toutes sauf celle du lien enregistré dans Reglages (…/forms/<clé>/<section>), ou la plus ancienne.
+  // On ne retire qu'une page qui ne contient que ce formulaire : aucune donnée n'est touchée (les lignes restent dans Depots).
+  async function duplicateForms(settings) {
+    const forms = await depotsForms();
+    if (forms.length < 2) return [];
+    const linked = Number(/\/forms\/[^/]+\/(\d+)/.exec(settings?.formLink || '')?.[1]) || null;
+    const keep = forms.find(f => f.id === linked) || forms.find(f => f.published) || forms[0];
+    return forms.filter(f => f !== keep && f.alone);
+  }
+
+  // Ranger le document de la DSI : la barre de gauche ne garde que la page de la console et le formulaire de dépôt utilisé.
+  // Les tables restent toutes (Données brutes) ; on retire seulement des PAGES : celles des tables de la console, les anciens formulaires sur Fiches
+  // une fois dépubliés, les formulaires Depots en double, et Table1 si Grist l'a créée vide. Jamais une page qui porte un widget personnalisé.
+  async function tidyPlan(settings) {
+    const [tables, sections, views, pages] = await Promise.all([table('_grist_Tables'), table('_grist_Views_section'), table('_grist_Views'), table('_grist_Pages')]);
+    if (!tables || !sections) return { pages: [], tables: [] };
+    const ours = new Set([...Object.keys(SCHEMA), EVENTS_TABLE].map(n => tables.find(r => r.tableId === n)?.id).filter(Boolean));
+    const dups = new Set((await duplicateForms(settings)).map(f => f.viewRef));
+    const t1 = tables.find(r => r.tableId === 'Table1');
+    let t1Empty = false;
+    if (t1) { const c = await table('Table1'); t1Empty = Array.isArray(c) && c.length === 0; }
+    const out = [];
+    for (const v of views || []) {
+      const secs = sections.filter(x => x.parentId === v.id);
+      if (!secs.length || !(pages || []).some(pg => pg.viewRef === v.id)) continue;
+      if (secs.some(x => x.parentKey === 'custom')) continue;
+      const onOurs = secs.every(x => ours.has(x.tableRef) || (t1Empty && x.tableRef === t1.id));
+      if (!onOurs) continue;
+      const form = secs.find(x => x.parentKey === 'form');
+      if (form) {
+        const published = Boolean(parse(form.shareOptions, {})?.publish);
+        const onFiches = tables.find(r => r.id === form.tableRef)?.tableId === 'Fiches';
+        if (dups.has(v.id) || (onFiches && !published)) out.push({ viewRef: v.id, name: v.name, reason: dups.has(v.id) ? 'duplicate' : 'oldForm' });
+        continue;
+      }
+      out.push({ viewRef: v.id, name: v.name, reason: secs.some(x => t1Empty && x.tableRef === t1.id) ? 'table1' : 'raw' });
+    }
+    // Les tables à supprimer (et pas seulement à cacher) : Table1 si Grist l'a créée vide et que rien ne s'en sert, et les copies vides des tables
+    // de la console que Grist numérote quand une table est recréée (Depots2, Fiches2…). Une copie qui contient des lignes n'est jamais supprimée.
+    const drop = [];
+    if (t1Empty && !(sections || []).some(x => x.tableRef === t1.id && !out.some(o => o.viewRef === x.parentId))) drop.push('Table1');
+    const COPY = new RegExp(`^(${[...Object.keys(SCHEMA), EVENTS_TABLE].join('|')})\\d+$`);
+    for (const r of tables) {
+      if (!COPY.test(r.tableId)) continue;
+      const rows = await table(r.tableId);
+      if (Array.isArray(rows) && rows.length === 0 && !(sections || []).some(x => x.tableRef === r.id && x.parentKey === 'custom')) drop.push(r.tableId);
+    }
+    // Leurs pages partent avec elles : on ne les compte pas deux fois.
+    const dropRefs = new Set(tables.filter(r => drop.includes(r.tableId)).map(r => r.id));
+    for (const v of views || []) {
+      const secs = sections.filter(x => x.parentId === v.id);
+      if (secs.length && secs.every(x => dropRefs.has(x.tableRef)) && !out.some(o => o.viewRef === v.id) && (pages || []).some(pg => pg.viewRef === v.id)) out.push({ viewRef: v.id, name: v.name, reason: 'copy' });
+    }
+    return { pages: out, tables: drop };
+  }
+
   async function upsertKeyed(name, keyValue, valueColumn, value, rows) {
     const existing = (rows || []).find(r => r.Cle === keyValue);
     if (existing) { if (existing[valueColumn] !== value) await apply([['UpdateRecord', name, existing.id, { [valueColumn]: value }]]); }
@@ -100,6 +169,8 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       // Une clé enregistrée par une version d'avant 0.8 : lisible par tous ceux qui ouvrent ce document, à effacer.
       storedKey: Boolean(settings.apiKey),
       legacyForms: missing.length ? [] : (await legacyForms()).map(r => r.id),
+      duplicateForms: missing.length ? [] : (await duplicateForms(settings)).map(f => ({ id: f.id, name: f.name })),
+      tidy: missing.length ? { pages: [], tables: [] } : await tidyPlan(settings),
       probeCount: new Set(Object.keys(entries).filter(id => entries[id].probe)).size,
       setup: { missing }, settings, lastCollectInfo: lastInfo, loadedAt: new Date().toISOString(),
       listening: Boolean(events), lastPublicCheck: parse(settings.lastPublicCheck, null),
@@ -120,15 +191,33 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       const t = await readAll();
       const actions = Object.keys(SCHEMA).filter(k => !t[k]).map(name => ['AddTable', name, SCHEMA[name].map(id => ({ id, type: 'Text' }))]);
       if (actions.length) await apply(actions);
+      // Les pages que Grist ajoute pour chaque nouvelle table encombrent la barre : on les retire (les tables restent dans Données brutes).
+      if (actions.length) await this.tidy({ quiet: true });
       return load();
+    },
+    // Retire les pages en trop (voir tidyPlan). Les partages des formulaires retirés sont dépubliés d'abord.
+    async tidy({ quiet = false } = {}) {
+      const t = await readAll();
+      const settings = settingsOf(t.Reglages);
+      const dups = await duplicateForms(settings);
+      const plan = await tidyPlan(settings);
+      const actions = [];
+      for (const f of dups) if (f.shareRef) actions.push(['UpdateRecord', '_grist_Shares', f.shareRef, { options: JSON.stringify({ publish: false }) }]);
+      for (const pg of plan.pages) actions.push(['RemoveRecord', '_grist_Views', pg.viewRef]);
+      for (const name of plan.tables) actions.push(['RemoveTable', name]);
+      if (actions.length) await apply(actions);
+      return quiet ? null : load();
     },
     // Crée dans ce document le formulaire de dépôt sur la table Depots (une page, avec ses champs) et le publie.
     // Les actions sont celles de l'éditeur de formulaires de Grist (FormView.ts) : une ligne dans _grist_Shares reliée à la page, puis shareOptions sur la section.
     // La clé qui sert dans l'adresse du formulaire est attribuée par le serveur de Grist (pas par le document) et ne se lit que depuis la page de Grist : la personne copie le lien (Partager) et le colle ici.
+    // Idempotent : si un formulaire publié existe déjà sur Depots, il est gardé tel quel (aucune page de plus).
     async createForm() {
       const tables = await table('_grist_Tables');
       const depots = (tables || []).find(r => r.tableId === 'Depots');
       if (!depots) throw new Error('table Depots absente');
+      const existing = (await depotsForms()).filter(f => f.published);
+      if (existing.length) return { created: false, existing: true, published: true, needsLink: true, sectionRef: existing[0].id };
       const created = await apply([['CreateViewSection', depots.id, 0, 'form', null, null]]);
       const { sectionRef, viewRef } = created?.retValues?.[0] || {};
       if (!sectionRef) throw new Error('Grist n’a pas rendu la section du formulaire');
@@ -151,11 +240,28 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       for (const [k, v] of Object.entries(values)) if (k !== 'apiKey') await upsertKeyed('Reglages', k, 'Valeur', String(v ?? ''), t.Reglages);
       return load();
     },
+    // La clé qu'une version d'avant 0.8 gardait dans Reglages : lue pour être copiée avant l'effacement.
+    async readStoredKey() {
+      const t = await readAll();
+      return (t.Reglages || []).find(r => r.Cle === 'apiKey')?.Valeur || '';
+    },
     // Efface la clé qu'une version d'avant 0.8 gardait dans Reglages.
     async forgetStoredKey() {
       const t = await readAll();
       const rows = (t.Reglages || []).filter(r => r.Cle === 'apiKey');
       if (rows.length) await apply([['BulkRemoveRecord', 'Reglages', rows.map(r => r.id)]]);
+      return load();
+    },
+    // Retire les pages de formulaire Depots en double (créées deux fois par une version d'avant 0.10). Leur partage est dépublié d'abord.
+    async removeDuplicateForms() {
+      const t = await readAll();
+      const dups = await duplicateForms(settingsOf(t.Reglages));
+      const actions = [];
+      for (const f of dups) {
+        if (f.shareRef) actions.push(['UpdateRecord', '_grist_Shares', f.shareRef, { options: JSON.stringify({ publish: false }) }]);
+        actions.push(['RemoveRecord', '_grist_Views', f.viewRef]);
+      }
+      if (actions.length) await apply(actions);
       return load();
     },
     // Dépublie les anciens formulaires sur Fiches. Les probes qui y déposaient doivent recevoir la nouvelle adresse.
@@ -169,6 +275,8 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
         if (page?.shareRef) actions.push(['UpdateRecord', '_grist_Shares', page.shareRef, { options: JSON.stringify({ publish: false }) }]);
       }
       if (actions.length) await apply(actions);
+      // La page de l'ancien formulaire ne sert plus : elle part avec (les fiches restent dans la table Fiches).
+      await this.tidy({ quiet: true });
       return load();
     },
     async savePolicy(policy) {

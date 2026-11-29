@@ -147,6 +147,30 @@ test('createForm : crée la section et la publie ; le lien se colle ensuite', as
   assert.equal(section.tableRef, doc.tables.get('_grist_Tables').rows.find(r => r.tableId === 'Depots').id, 'le formulaire est sur Depots');
 });
 
+test('createForm : idempotent, et les doublons d’avant se retirent sans toucher aux données', async () => {
+  const doc = makeFakeDoc();
+  const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } } });
+  await b.prepare();
+  const first = await b.createForm();
+  const again = await b.createForm();
+  assert.equal(again.created, false); assert.equal(again.sectionRef, first.sectionRef);
+  assert.equal(doc.tables.get('_grist_Views_section').rows.length, 1, 'pas de second formulaire');
+  // Un doublon créé par une ancienne version : on le simule en recréant une section « form » publiée sur Depots.
+  const depotsRef = doc.tables.get('_grist_Tables').rows.find(r => r.tableId === 'Depots').id;
+  const dup = doc.applyUserActions([['CreateViewSection', depotsRef, 0, 'form', null, null]]).retValues[0];
+  doc.tables.get('_grist_Views_section').rows.find(r => r.id === dup.sectionRef).shareOptions = JSON.stringify({ form: true, publish: true });
+  doc.submit('Depots', { DocId: 'x', RecuLe: 'T', Fiche: '{}' });
+  // Le lien collé dans les réglages vient du doublon : c'est lui qu'on garde.
+  await b.saveSettings({ formLink: `https://g.example/forms/KEY/${dup.sectionRef}` });
+  let d = await b.load();
+  assert.deepEqual(d.duplicateForms.map(f => f.id), [first.sectionRef]);
+  d = await b.removeDuplicateForms();
+  assert.deepEqual(d.duplicateForms, []);
+  assert.deepEqual(doc.tables.get('_grist_Views_section').rows.map(r => r.id), [dup.sectionRef]);
+  assert.equal(doc.tables.get('Depots').rows.length, 1, 'les fiches déposées restent');
+  assert.equal(JSON.parse(doc.tables.get('_grist_Shares').rows[0].options).publish, false, 'le partage retiré est dépublié');
+});
+
 test('createForm : sans table Depots, une erreur claire', async () => {
   const doc = makeFakeDoc();
   const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } } });

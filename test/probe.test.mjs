@@ -218,3 +218,15 @@ test('dépôt : la table Depots ne reçoit que la fiche, l’ancienne table Fich
   assert.deepEqual(Object.keys(depotFields('Depots', fiche, 'T')).sort(), ['DocId', 'Fiche', 'RecuLe']);
   assert.equal(depotFields('Fiches', fiche, 'T').Source, 'probe');
 });
+
+test('persist : écrit aux deux endroits et relit le plus récent (une option non enregistrée se perd au rechargement)', async () => {
+  const { createPersist } = await import('../probe/persist.js');
+  const mem = new Map(); const storage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  let option = null; const grist = { getOption: async () => option, setOption: async (_k, v) => { option = structuredClone(v); } };
+  const p = createPersist({ grist, storage });
+  assert.equal(await p.write({ name: 'A' }), 'les deux');
+  option = null; // Grist recharge le document : le brouillon d'option est perdu
+  assert.equal((await p.read()).name, 'A');
+  option = { name: 'vieux', _at: '2020-01-01T00:00:00Z' };
+  assert.equal((await p.read()).name, 'A', 'le plus récent gagne');
+});
