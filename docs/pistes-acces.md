@@ -36,7 +36,7 @@ Comment c'est vérifié :
 
 ## Ce qui reste hors de portée
 
-- **La liste des personnes** (et les accès hérités des autres personnes) : aucune route ne la donne à un lecteur (`/docs`, `/workspaces`, `/orgs` `…/access` rendent seulement le compte lui-même ; `usersForViewAs` 403 ; usage 403). Seules voies : le copier-coller dans la probe (actuel), ou la piste H avec la DINUM.
+- **La liste complète des personnes** (et les accès hérités des autres personnes) : aucune route ne la donne à un lecteur (`/docs`, `/workspaces`, `/orgs` `…/access` rendent seulement le compte lui-même ; `usersForViewAs` 403 ; usage 403). Voies complètes : le copier-coller dans la probe (actuel), ou la piste H avec la DINUM. Voies partielles : voir la suite ci-dessous.
 - **Le temps réel strict** : sans journal d'audit, le mieux est B (collecte fréquente) + A (accès public vérifié par la console à chaque ouverture).
 - **Distinguer « règles retirées » de « jamais posées »** sans lire de données : impossible côté compte ; la probe, elle, relit les règles dans le document et le dit à son prochain dépôt.
 
@@ -46,11 +46,36 @@ Comment c'est vérifié :
 - Un document public est lisible par n'importe qui, y compris ses lignes : la règle de la probe ne masque les données qu'au compte. La console ne doit appeler que `/api/docs/{id}`.
 - Un document public mis à la corbeille ou supprimé rend 404 à l'anonyme (testé) : la console ne distingue pas les deux, la collecte si.
 
+## Suite : niveau du public et identification des personnes
+
+Essais : `node test/explore-personnes.mjs` et `node test/explore-ecoute.mjs` (même Grist local).
+
+### Accès public : lecteur ou éditeur
+
+La fiche anonyme (`GET /api/docs/{id}` sans clé) donne le niveau : `access: "viewers"` ou `access: "editors"` (testé, et un anonyme écrit bien dans un document public en éditeur). Un document dans un **espace** rendu public rend aussi 200 et son niveau. La console peut donc afficher « public en lecture » ou « public en écriture » (bien plus grave).
+
+### Ce que le compte apprend des personnes, sans lire de données
+
+| Source | Ce qu'on obtient | Condition | Testé |
+|---|---|---|---|
+| Règle d'attribut utilisateur dans `_grist_ACLRules` | **si des permissions avancées s'appuient sur une table d'appairage, laquelle et sur quelle colonne** (`{"tableId":"Equipes","lookupColId":"Courriel","charId":"Email"}`) | règle « voir les règles » | ✅ |
+| Formules des règles | **les adresses citées en dur** (`user.Email in ['chef@…', 'adjoint@…']`) | règle « voir les règles » | ✅ |
+| Colonnes de la table d'appairage | noms et types des colonnes (pas les valeurs) | aucune | ✅ |
+| **Exception « colonne d'adresses seulement »** posée par la probe : `+R` pour le compte sur la seule colonne (`Equipes:Courriel`) | **les adresses de la table d'appairage, à chaque collecte**, sans attendre l'ouverture de la probe ; les autres colonnes rendent `CENSORED` | la probe l'ajoute à « Activer l'inventaire » | ✅ aucune fuite par `records`, `data`, `csv`, `xlsx` (ouvert et relu), `download` 403, `sql` 403, autres tables vides |
+| Document d'un **espace personnel** | le **nom affiché** du propriétaire (pas son adresse) | aucune | ✅ |
+| **Écoute en direct** (WebSocket de Grist avec la clé du compte) | **qui modifie la structure, et quand, à la seconde** (adresse de l'auteur, heure, numéro d'action) ; la fermeture immédiate quand le document part à la corbeille | un programme qui reste connecté à chaque document | ✅ ; les modifications de **données** ne sont pas transmises au compte aveuglé (filtrées par Grist) |
+| Présence (qui a le document ouvert) | rien | il faut être éditeur | code de Grist |
+| Historique des actions | rien | il faut tout pouvoir lire | code de Grist |
+| `_grist_ACLPrincipals` | rien (seulement les groupes Owners, Editors…) | — | ✅ |
+
+Limites : la table d'appairage dit **qui les règles désignent**, pas **qui a accès** (une personne invitée peut ne pas y être, et l'inverse). L'exception demande d'adapter `planBlindRules` (aujourd'hui, une règle sur `Equipes:Courriel` serait vue comme une ressource à masquer, et la probe ajouterait un `-R` devant). L'écoute en direct garde chaque document ouvert sur le serveur de la DINUM : à réserver à quelques documents sensibles, et à leur en parler avant.
+
 ## Recommandation
 
-1. **A** dans la console : un appel anonyme par document suivi, au chargement puis toutes les quelques minutes, alerte « document public ». Petit, sans droit, sans risque.
+1. **A** dans la console : un appel anonyme par document suivi, au chargement puis toutes les quelques minutes, alerte « document public en lecture » ou, plus grave, « en écriture ». Petit, sans droit, sans risque.
 2. **B** en horaire plutôt qu'en nuit : c'est la seule façon d'avoir les disparitions et les changements d'accès vite, et ça règle le CORS sans proxy.
 3. **C** dans le guide d'installation : créer le compte d'inventaire comme compte de service natif.
-4. À demander à la DINUM, sans bloquer : un hébergement des pages sous `numerique.gouv.fr` (liste des personnes) ou, plus tard, le journal d'audit.
+4. **Personnes, en partiel** : lire dans les règles (par le compte) la table d'appairage et les adresses citées, et ajouter à la probe l'exception « colonne d'adresses seulement » pour que la collecte les relise seule. Garder le copier-coller pour la liste complète.
+5. À demander à la DINUM, sans bloquer : un hébergement des pages sous `numerique.gouv.fr` (liste des personnes) ou, plus tard, le journal d'audit.
 
 Non testé en réel : un vrai compte sur le Grist de la DINUM (tout ce qui demande une connexion), les webhooks et les comptes natifs sur l'instance DINUM, la planification GitHub Actions vers la DINUM (filtrage éventuel des adresses de GitHub).
