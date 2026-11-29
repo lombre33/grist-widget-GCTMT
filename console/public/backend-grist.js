@@ -7,8 +7,11 @@ import { collectAll, makeApiFetch, diagnoseConnection } from '../collect.mjs';
 import { makeDemoFetch } from '../demo.mjs';
 
 // Les tables du document. Tout est du texte : la fiche est un JSON, lisible et corrigeable à la main.
+// Depots reçoit seule le formulaire public des probes : qui a son lien peut y ajouter des lignes, jamais dans Fiches,
+// qui ne garde que la collecte du compte de service. Une ligne de Depots est donc toujours lue comme une fiche de probe.
 export const SCHEMA = {
   Fiches: ['DocId', 'Source', 'RecuLe', 'Fiche'],
+  Depots: ['DocId', 'RecuLe', 'Fiche'],
   Politique: ['Cle', 'Valeur'],
   Alertes: ['Cle', 'VueLe', 'Ignoree'],
   Reglages: ['Cle', 'Valeur'],
@@ -34,6 +37,15 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
 
   const settingsOf = rows => Object.fromEntries((rows || []).map(r => [r.Cle, r.Valeur]));
 
+  // Les sections de formulaire publiées sur la table Fiches (versions d'avant Depots) : elles laissent qui a le lien écrire
+  // une fausse fiche « collectée ». La console les signale et propose de les dépublier.
+  async function legacyForms() {
+    const [tables, sections] = await Promise.all([table('_grist_Tables'), table('_grist_Views_section')]);
+    const fiches = (tables || []).find(r => r.tableId === 'Fiches');
+    if (!fiches) return [];
+    return (sections || []).filter(r => r.tableRef === fiches.id && r.parentKey === 'form' && parse(r.shareOptions, {})?.publish);
+  }
+
   async function upsertKeyed(name, keyValue, valueColumn, value, rows) {
     const existing = (rows || []).find(r => r.Cle === keyValue);
     if (existing) { if (existing[valueColumn] !== value) await apply([['UpdateRecord', name, existing.id, { [valueColumn]: value }]]); }
@@ -50,14 +62,15 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
 
     // La fiche la plus récente de chaque document et de chaque source.
     const entries = {};
-    const rows = [...(t.Fiches || [])].sort((a, b) => String(a.RecuLe).localeCompare(String(b.RecuLe)));
+    const rows = [...(t.Fiches || []), ...(t.Depots || []).map(r => ({ ...r, Source: 'probe' }))]
+      .sort((a, b) => String(a.RecuLe).localeCompare(String(b.RecuLe)));
     for (const r of rows) {
       const raw = parse(r.Fiche);
       if (!raw) continue;
       try {
-        const fiche = r.Source === 'probe' ? cleanProbeFiche(raw) : raw;
+        const fiche = r.Source === 'console' ? raw : cleanProbeFiche(raw);
         if (!fiche.docId) continue;
-        (entries[fiche.docId] ||= {})[r.Source === 'probe' ? 'probe' : 'console'] = fiche;
+        (entries[fiche.docId] ||= {})[r.Source === 'console' ? 'console' : 'probe'] = fiche;
       } catch { /* fiche invalide : ignorée */ }
     }
     const snap = buildSnapshot({ entries, policy, acked });
@@ -69,7 +82,10 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
     const lastCollect = lastInfo?.at || rows.filter(r => r.Source === 'console').map(r => r.RecuLe).sort().pop() || null;
     return {
       mode: 'grist', docs: snap.docs, alerts: snap.alerts, policy, collectedAt: lastCollect, collecting: false, progress: null, error: null,
-      demo: settings.gristUrl === 'demo', configured: Boolean(settings.gristUrl && (settings.gristUrl === 'demo' || settings.apiKey)),
+      demo: settings.gristUrl === 'demo', configured: Boolean(settings.gristUrl),
+      // Une clé enregistrée par une version d'avant 0.8 : lisible par tous ceux qui ouvrent ce document, à effacer.
+      storedKey: Boolean(settings.apiKey),
+      legacyForms: missing.length ? [] : (await legacyForms()).map(r => r.id),
       probeCount: new Set(Object.keys(entries).filter(id => entries[id].probe)).size,
       setup: { missing }, settings, lastCollectInfo: lastInfo, loadedAt: new Date().toISOString(),
     };
@@ -85,14 +101,14 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       if (actions.length) await apply(actions);
       return load();
     },
-    // Crée dans ce document le formulaire de dépôt sur la table Fiches (une page, avec ses champs) et le publie.
+    // Crée dans ce document le formulaire de dépôt sur la table Depots (une page, avec ses champs) et le publie.
     // Les actions sont celles de l'éditeur de formulaires de Grist (FormView.ts) : une ligne dans _grist_Shares reliée à la page, puis shareOptions sur la section.
     // La clé qui sert dans l'adresse du formulaire est attribuée par le serveur de Grist (pas par le document) et ne se lit que depuis la page de Grist : la personne copie le lien (Partager) et le colle ici.
     async createForm() {
       const tables = await table('_grist_Tables');
-      const fiches = (tables || []).find(r => r.tableId === 'Fiches');
-      if (!fiches) throw new Error('table Fiches absente');
-      const created = await apply([['CreateViewSection', fiches.id, 0, 'form', null, null]]);
+      const depots = (tables || []).find(r => r.tableId === 'Depots');
+      if (!depots) throw new Error('table Depots absente');
+      const created = await apply([['CreateViewSection', depots.id, 0, 'form', null, null]]);
       const { sectionRef, viewRef } = created?.retValues?.[0] || {};
       if (!sectionRef) throw new Error('Grist n’a pas rendu la section du formulaire');
       const pages = await table('_grist_Pages');
@@ -108,9 +124,30 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       ]);
       return { created: true, published: true, needsLink: true, sectionRef };
     },
+    // La clé du compte de service n'est jamais enregistrée ici (voir collect).
     async saveSettings(values) {
       const t = await readAll();
-      for (const [k, v] of Object.entries(values)) await upsertKeyed('Reglages', k, 'Valeur', String(v ?? ''), t.Reglages);
+      for (const [k, v] of Object.entries(values)) if (k !== 'apiKey') await upsertKeyed('Reglages', k, 'Valeur', String(v ?? ''), t.Reglages);
+      return load();
+    },
+    // Efface la clé qu'une version d'avant 0.8 gardait dans Reglages.
+    async forgetStoredKey() {
+      const t = await readAll();
+      const rows = (t.Reglages || []).filter(r => r.Cle === 'apiKey');
+      if (rows.length) await apply([['BulkRemoveRecord', 'Reglages', rows.map(r => r.id)]]);
+      return load();
+    },
+    // Dépublie les anciens formulaires sur Fiches. Les probes qui y déposaient doivent recevoir la nouvelle adresse.
+    async unpublishLegacyForms() {
+      const forms = await legacyForms();
+      const pages = (await table('_grist_Pages')) || [];
+      const actions = [];
+      for (const f of forms) {
+        actions.push(['UpdateRecord', '_grist_Views_section', f.id, { shareOptions: JSON.stringify({ form: true, publish: false }) }]);
+        const page = pages.find(p => p.viewRef === f.parentId);
+        if (page?.shareRef) actions.push(['UpdateRecord', '_grist_Shares', page.shareRef, { options: JSON.stringify({ publish: false }) }]);
+      }
+      if (actions.length) await apply(actions);
       return load();
     },
     async savePolicy(policy) {
@@ -128,12 +165,15 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
     async testConnection({ gristUrl, apiKey }) {
       return diagnoseConnection(makeApiFetch({ baseUrl: gristUrl, apiKey, fetchFn }));
     },
-    // Collecte par l'API depuis le navigateur : l'instance et la clé du compte de service sont dans « Réglages » (document privé de la DSI). « demo » : le jeu de démonstration.
-    async collect(onChange) {
+    // Collecte par l'API : l'instance est dans « Reglages » ; la clé du compte de service est donnée à chaque fois
+    // (saisie pour la session dans la console, variable d'environnement pour le collecteur) et n'est jamais écrite dans le document.
+    // « demo » : le jeu de démonstration.
+    async collect(onChange, { apiKey } = {}) {
       const t = await readAll();
       const s = settingsOf(t.Reglages);
-      if (!s.gristUrl || (s.gristUrl !== 'demo' && !s.apiKey)) throw new Error('config');
-      const fetchJson = s.gristUrl === 'demo' ? makeDemoFetch() : makeApiFetch({ baseUrl: s.gristUrl, apiKey: s.apiKey, fetchFn });
+      if (!s.gristUrl) throw new Error('config');
+      if (s.gristUrl !== 'demo' && !apiKey) throw new Error('key');
+      const fetchJson = s.gristUrl === 'demo' ? makeDemoFetch() : makeApiFetch({ baseUrl: s.gristUrl, apiKey, fetchFn });
       const policy = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
       const base = await load();
       const consoleRows = (t.Fiches || []).filter(r => r.Source === 'console');

@@ -42,13 +42,15 @@ async function refresh() {
 async function collect() {
   S.busy = true; S.data = { ...S.data, error: null }; render();
   try {
-    S.data = await backend.collect(d => { S.data = d; render(); }) || S.data;
+    S.data = await backend.collect(d => { S.data = d; render(); }, { apiKey: S.sessionKey }) || S.data;
   } catch (e) {
-    S.data = { ...S.data, error: e.message === 'config' ? t('top.needConfig') : e.network ? t('probes.set.test.network', { url: e.url }) : e.message };
+    S.data = { ...S.data, error: e.message === 'config' ? t('top.needConfig') : e.message === 'key' ? t('top.needKey') : e.network ? t('probes.set.test.network', { url: e.url }) : e.message };
   }
   S.busy = false; render();
 }
 
+// Une adresse venue d'une fiche (déposée par qui a le lien du formulaire) : seulement http(s), sinon pas de lien.
+const safeLink = url => { try { const u = new URL(url); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null; } catch { return null; } };
 const fmtDate = iso => (iso ? new Date(iso).toLocaleString(I18n.language, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const daysSince = iso => (iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : null);
 
@@ -313,7 +315,7 @@ function probeAddress(d) {
   if (MODE !== 'grist') return `${base}?console=${encodeURIComponent(location.origin)}&key=<PROBE_SECRET>`;
   const st = d.settings || {};
   if (!st.shareOrigin || !st.shareKey) return '';
-  const q = new URLSearchParams({ grist: st.shareOrigin, share: st.shareKey, policy: encodePolicy(d.policy) });
+  const q = new URLSearchParams({ grist: st.shareOrigin, share: st.shareKey, table: 'Depots', policy: encodePolicy(d.policy) });
   if (d.policy.dsiAccountEmail) q.set('account', d.policy.dsiAccountEmail);
   return `${base}?${q}`;
 }
@@ -347,7 +349,8 @@ function gristSetupSections(d) {
     return out;
   }
   const apiUrl = h('input', { id: 's-api', type: 'text', spellcheck: 'false', autocomplete: 'off', value: st.gristUrl || '' });
-  const apiKey = h('input', { id: 's-key', type: 'password', spellcheck: 'false', autocomplete: 'off', value: st.apiKey || '' });
+  // La clé n'est gardée qu'en mémoire, le temps de la session : jamais dans le document ni dans le navigateur.
+  const apiKey = h('input', { id: 's-key', type: 'password', spellcheck: 'false', autocomplete: 'off', value: S.sessionKey || '', on: { input: e => { S.sessionKey = e.target.value.trim(); } } });
   const form = h('input', { id: 's-form', type: 'text', spellcheck: 'false', autocomplete: 'off', value: st.formLink || '' });
   const msg = h('span', { class: 'muted', role: 'status' }, S.settingsNote || '');
   const test = async () => {
@@ -359,9 +362,15 @@ function gristSetupSections(d) {
   const save = async () => {
     const parsed = form.value.trim() ? parseFormLink(form.value) : null;
     if (form.value.trim() && !parsed) { S.settingsNote = t('probes.set.formBad'); msg.textContent = S.settingsNote; return; }
-    S.data = await backend.saveSettings({ gristUrl: apiUrl.value.trim(), apiKey: apiKey.value.trim(), formLink: form.value.trim(), shareOrigin: parsed?.origin || '', shareKey: parsed?.key || '' });
+    S.sessionKey = apiKey.value.trim();
+    S.data = await backend.saveSettings({ gristUrl: apiUrl.value.trim(), formLink: form.value.trim(), shareOrigin: parsed?.origin || '', shareKey: parsed?.key || '' });
     S.settingsNote = t('probes.set.saved'); render();
   };
+  // Restes d'une version d'avant 0.8 : une clé enregistrée dans Reglages, un formulaire publié sur Fiches.
+  const fix = (text, label, action) => h('div', { class: 'card fields' }, h('p', {}, sevChip('critical', text)),
+    h('div', {}, h('button', { class: 'btn', on: { click: async () => { S.data = await action(); render(); } } }, icon('check', { size: 14 }), label)));
+  if (d.storedKey) out.push(h('section', { class: 'section' }, fix(t('probes.legacy.key'), t('probes.legacy.keyDo'), () => backend.forgetStoredKey())));
+  if (d.legacyForms?.length) out.push(h('section', { class: 'section' }, fix(t('probes.legacy.form'), t('probes.legacy.formDo'), () => backend.unpublishLegacyForms())));
   out.push(h('section', { class: 'section' }, h('h2', {}, t('probes.settings.title')),
     h('div', { class: 'card fields' },
       h('div', { class: 'field' }, h('strong', {}, t('probes.set.apiTitle')), h('p', { class: 'help' }, t('probes.set.apiHelp'))),
@@ -375,7 +384,7 @@ function gristSetupSections(d) {
       h('div', { class: 'save-bar' }, h('button', { class: 'btn btn-primary', on: { click: save } }, icon('check'), t('probes.set.save')), msg))));
   out.push(h('section', { class: 'section' }, h('h2', {}, t('probes.set.collectorTitle')),
     h('div', { class: 'card fields' }, h('p', { class: 'help' }, t('probes.set.collectorHelp')),
-      h('code', { class: 'cmd' }, 'DSI_DOC_KEY=… npm run collect -- --doc https://<hôte-grist>/o/<org>/doc/<identifiant-de-ce-document>'))));
+      h('code', { class: 'cmd' }, 'DSI_DOC_KEY=… GRIST_SERVICE_KEY=… npm run collect -- --doc https://<hôte-grist>/o/<org>/doc/<identifiant-de-ce-document>'))));
   return out;
 }
 
@@ -589,7 +598,7 @@ function renderDrawer() {
         h('h2', { id: 'drawer-title' }, docName(f)),
         h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › ')),
         h('div', { class: 'status-line' }, worst ? sevChip(worst, t('drawer.status.alerts', { n: alerts.length })) : h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('drawer.status.ok')), ' ', trackChip(trackOf(f)))),
-      f.url ? h('a', { class: 'btn btn-sm', href: f.url, target: '_blank', rel: 'noopener noreferrer' }, icon('external', { size: 13 }), t('detail.open')) : null,
+      safeLink(f.url) ? h('a', { class: 'btn btn-sm', href: safeLink(f.url), target: '_blank', rel: 'noopener noreferrer' }, icon('external', { size: 13 }), t('detail.open')) : null,
       h('button', { class: 'btn btn-icon btn-sm btn-quiet', 'aria-label': t('detail.close'), on: { click: closeDrawer } }, icon('close'))),
     h('div', { class: 'tiles' },
       tile('access', t('drawer.tile.people'), f.access ? String(users.length) : '—', f.access ? t('drawer.owners', { n: owners }) : t('drawer.unread'), f.access && owners < 2 ? 'warn' : ''),

@@ -15,7 +15,7 @@ test('un document vide : les quatre tables manquent, prepare les crée', async (
   assert.equal(first.configured, false);
   const done = await b.prepare();
   assert.deepEqual(done.setup.missing, []);
-  assert.ok(doc.tables.has('Fiches'));
+  assert.ok(doc.tables.has('Fiches') && doc.tables.has('Depots'));
 });
 
 test('collecte de démonstration dans le document, puis relecture et mise à jour sans doublon', async () => {
@@ -32,19 +32,61 @@ test('collecte de démonstration dans le document, puis relecture et mise à jou
   assert.equal(doc.tables.get('Alertes').rows.length, snap.alerts.length, 'une ligne par alerte vue');
 });
 
-test('sans réglages, la collecte demande la config', async () => {
+test('sans réglages, la collecte demande la config ; sans clé donnée, elle la demande', async () => {
   const b = backendFor(makeFakeDoc()); await b.prepare();
   await assert.rejects(b.collect(), /config/);
+  await b.saveSettings({ gristUrl: 'https://grist.exemple.fr' });
+  await assert.rejects(b.collect(), /key/);
+});
+
+test('la clé du compte de service n’est jamais écrite dans le document ; une ancienne clé se signale et s’efface', async () => {
+  const doc = makeFakeDoc(); const b = backendFor(doc); await b.prepare();
+  const saved = await b.saveSettings({ gristUrl: 'https://grist.exemple.fr', apiKey: 'cle-du-compte' });
+  assert.ok(!JSON.stringify(doc.tables.get('Reglages').rows).includes('cle-du-compte'));
+  assert.equal(saved.configured, true); assert.equal(saved.storedKey, false);
+  doc.submit('Reglages', { Cle: 'apiKey', Valeur: 'ancienne-cle' });
+  assert.equal((await b.load()).storedKey, true);
+  const after = await b.forgetStoredKey();
+  assert.equal(after.storedKey, false);
+  assert.ok(!JSON.stringify(doc.tables.get('Reglages').rows).includes('ancienne-cle'));
+});
+
+test('une ligne déposée par le formulaire public est toujours lue comme une fiche de probe, même si elle se dit « console »', async () => {
+  const doc = makeFakeDoc(); const b = backendFor(doc);
+  await b.prepare(); await b.saveSettings({ gristUrl: 'demo' }); await b.collect();
+  doc.submit('Depots', { DocId: 'docFaux', Source: 'console', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docFaux', name: 'Faux', source: 'console', collectedBy: 'console', donnees: [['secret']] }) });
+  const snap = await b.load();
+  const faux = snap.docs.find(d => d.docId === 'docFaux');
+  assert.equal(faux.source, 'probe', 'pas pris pour une fiche du compte de service');
+  assert.ok(!JSON.stringify(faux).includes('secret'), 'filtrée comme une fiche de probe');
+});
+
+test('un ancien formulaire publié sur Fiches est signalé, puis dépublié', async () => {
+  const doc = makeFakeDoc(); const b = backendFor(doc); await b.prepare();
+  const fichesRef = doc.tables.get('_grist_Tables').rows.find(r => r.tableId === 'Fiches').id;
+  const { retValues: [{ sectionRef, viewRef }] } = doc.applyUserActions([['CreateViewSection', fichesRef, 0, 'form', null, null]]);
+  const { retValues: [shareRef] } = doc.applyUserActions([['AddRecord', '_grist_Shares', null, { linkId: 'x', options: JSON.stringify({ publish: true }) }]]);
+  doc.tables.get('_grist_Pages').rows.find(p => p.viewRef === viewRef).shareRef = shareRef;
+  doc.tables.get('_grist_Views_section').rows.find(r => r.id === sectionRef).shareOptions = JSON.stringify({ form: true, publish: true });
+  assert.deepEqual((await b.load()).legacyForms, [sectionRef]);
+  await b.createForm();
+  assert.deepEqual((await b.load()).legacyForms, [sectionRef], 'le nouveau formulaire (sur Depots) n’est pas signalé');
+  const after = await b.unpublishLegacyForms();
+  assert.deepEqual(after.legacyForms, []);
+  assert.equal(JSON.parse(doc.tables.get('_grist_Shares').rows.find(r => r.id === shareRef).options).publish, false);
 });
 
 test('une fiche déposée par une probe est filtrée et fusionnée avec celle de la console', async () => {
   const doc = makeFakeDoc(); const b = backendFor(doc);
   await b.prepare(); await b.saveSettings({ gristUrl: 'demo' }); await b.collect();
-  doc.submit('Fiches', { DocId: 'docMarches01', Source: 'probe', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docMarches01', lastActionAt: '2026-11-28T10:00:00Z', collectedBy: 'probe', donnees: [['secret']] }) });
-  doc.submit('Fiches', { DocId: 'docNeuf', Source: 'probe', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docNeuf', name: 'Neuf', widgets: [{ title: 'W', url: 'http://x.io', host: 'x.io', protocol: 'http:', access: 'full' }] }) });
-  doc.submit('Fiches', { DocId: 'x', Source: 'probe', RecuLe: 'z', Fiche: 'pas du json' });
+  doc.submit('Depots', { DocId: 'docMarches01', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docMarches01', lastActionAt: '2026-11-28T10:00:00Z', collectedBy: 'probe', donnees: [['secret']] }) });
+  doc.submit('Depots', { DocId: 'docNeuf', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docNeuf', name: 'Neuf', widgets: [{ title: 'W', url: 'http://x.io', host: 'x.io', protocol: 'http:', access: 'full' }] }) });
+  doc.submit('Depots', { DocId: 'x', RecuLe: 'z', Fiche: 'pas du json' });
   const snap = await b.load();
   assert.equal(snap.probeCount, 2);
+  // Les fiches déposées dans Fiches par une probe d'avant 0.8 restent lues.
+  doc.submit('Fiches', { DocId: 'docAncien', Source: 'probe', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docAncien', name: 'Ancien' }) });
+  assert.equal((await b.load()).probeCount, 3);
   const merged = snap.docs.find(d => d.docId === 'docMarches01');
   assert.equal(merged.source, 'console+probe'); assert.equal(merged.lastActionAt, '2026-11-28T10:00:00Z');
   assert.ok(!JSON.stringify(snap.docs).includes('secret'));
@@ -100,13 +142,15 @@ test('createForm : crée la section et la publie ; le lien se colle ensuite', as
   const share = doc.tables.get('_grist_Shares').rows[0];
   assert.ok(JSON.parse(share.options).publish);
   assert.ok(doc.tables.get('_grist_Pages').rows[0].shareRef > 0, 'la page est reliée au partage');
-  assert.equal(JSON.parse(doc.tables.get('_grist_Views_section').rows[0].shareOptions).form, true);
+  const section = doc.tables.get('_grist_Views_section').rows[0];
+  assert.equal(JSON.parse(section.shareOptions).form, true);
+  assert.equal(section.tableRef, doc.tables.get('_grist_Tables').rows.find(r => r.tableId === 'Depots').id, 'le formulaire est sur Depots');
 });
 
-test('createForm : sans table Fiches, une erreur claire', async () => {
+test('createForm : sans table Depots, une erreur claire', async () => {
   const doc = makeFakeDoc();
   const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } } });
-  await assert.rejects(b.createForm(), /Fiches/);
+  await assert.rejects(b.createForm(), /Depots/);
 });
 
 test('collecteur hors navigateur : même collecte, écrite dans le document de la DSI par l’API', async () => {
@@ -139,4 +183,6 @@ test('collecteur hors navigateur : même collecte, écrite dans le document de l
   assert.ok(logs.some(l => /Collecte terminée : 6 documents/.test(l)));
   assert.ok(seen.every(s => s.includes('/api/docs/dsiDoc')), 'le collecteur n’appelle que le document de la DSI (la démo ne sort pas)');
   await assert.rejects(runCollector({ docUrl: 'https://g.example/o/dsi/doc/dsiDoc', key: '', fetchFn, log() {} }), /DSI_DOC_KEY/);
+  await backend.saveSettings({ gristUrl: 'https://grist.exemple.fr' });
+  await assert.rejects(runCollector({ docUrl: 'https://g.example/o/dsi/doc/dsiDoc', key: 'cle-dsi', fetchFn, log() {} }), /GRIST_SERVICE_KEY/);
 });

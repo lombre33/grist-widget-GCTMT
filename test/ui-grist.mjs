@@ -37,7 +37,7 @@ await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
 await con.getByText('Réglages enregistrés').waitFor();
 await con.getByText('Dépôt reconnu : https://dsi.example').waitFor();
 const probeUrl = await con.locator('.copy-details code').first().textContent();
-assert.match(probeUrl, /\/probe\/index\.html\?grist=https%3A%2F%2Fdsi\.example&share=CLEdeLaPage123&policy=/);
+assert.match(probeUrl, /\/probe\/index\.html\?grist=https%3A%2F%2Fdsi\.example&share=CLEdeLaPage123&table=Depots&policy=/);
 console.log('console : tables créées, réglages enregistrés, adresse de la probe générée');
 
 // « Tester la connexion » dit ce qui bloque : adresse injoignable, clé refusée, ou connexion établie.
@@ -73,10 +73,10 @@ const scenario = makeScenario({ owner: true });
 await installMock(probe, scenario);
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'Content-Type', 'access-control-allow-methods': 'POST, OPTIONS' };
 let posts = 0;
-await probe.route(/^https:\/\/dsi\.example\/api\/s\/CLEdeLaPage123\/tables\/Fiches\/records$/, r => {
+await probe.route(/^https:\/\/dsi\.example\/api\/s\/CLEdeLaPage123\/tables\/Depots\/records$/, r => {
   if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
   const { records } = JSON.parse(r.request().postData()); posts++;
-  for (const rec of records) doc.submit('Fiches', rec.fields);
+  for (const rec of records) doc.submit('Depots', rec.fields);
   return r.fulfill({ contentType: 'application/json', headers: cors, body: '{"records":[{"id":1}]}' });
 });
 await probe.addInitScript(() => localStorage.setItem('gc_lang', 'fr'));
@@ -84,6 +84,11 @@ await probe.goto(probeUrl);
 await probe.getByText('Alertes (').waitFor();
 await probe.getByText('Alertes (').click();
 await probe.waitForFunction(() => document.body.textContent.includes('Widget en HTTP'));
+assert.equal(posts, 0, 'rien ne part avant le premier geste');
+await probe.locator('.p-tab').nth(1).click();
+await probe.getByText(/La fiche part vers dsi\.example/).waitFor();
+await probe.getByRole('button', { name: 'Envoyer maintenant' }).click();
+await probe.getByText(/^Envoyée le/).waitFor();
 assert.equal(posts, 1);
 await probe.reload(); await probe.getByText('Alertes (').waitFor(); await probe.waitForTimeout(500);
 assert.equal(posts, 1, 'fiche inchangée : pas de nouveau dépôt');

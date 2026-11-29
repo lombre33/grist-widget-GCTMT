@@ -1,5 +1,5 @@
 // Essai réel : un vrai Grist (image Docker gristlabs/grist), le vrai grist-plugin-api.js, un vrai navigateur.
-// Prérequis : Docker, Playwright, et le serveur de fichiers de ce dépôt (npm run demo). Voir docs/tests.md.
+// Prérequis : Docker et Playwright ; l'essai sert lui-même les pages du dépôt (port 8788). Voir docs/tests.md.
 //   docker run -d --name grist-test -p 8484:8484 -e GRIST_SANDBOX_FLAVOR=unsandboxed -e GRIST_DEFAULT_EMAIL=antoine@test.gouv.fr \
 //     -e GRIST_ADMIN_EMAIL=antoine@test.gouv.fr -e GRIST_IN_SERVICE=true -e APP_HOME_URL=http://localhost:8484 gristlabs/grist:latest
 import assert from 'node:assert/strict';
@@ -7,7 +7,8 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright');
 
 const GRIST = process.env.GRIST || 'http://localhost:8484';
-const FILES = process.env.GC_URL || 'http://localhost:8787';
+const FILES_PORT = Number(process.env.GC_TEST_PORT || 8788);
+const FILES = `http://localhost:${FILES_PORT}`;
 const step = msg => console.log(`✓ ${msg}`);
 
 const browser = await chromium.launch();
@@ -19,12 +20,35 @@ const onFail = async e => { console.error(e.message); if (current) { await curre
 process.on('unhandledRejection', onFail); process.on('uncaughtException', onFail);
 const watch = page => {
   page.on('pageerror', e => problems.push(`pageerror: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource.*(404|401)/.test(m.text())) problems.push(`console: ${m.text().slice(0, 160)} @ ${m.location().url}`); });
+  page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource.*(404|401)/.test(m.text())) problems.push(`console: ${m.text().replace(/\?[^ ']*/g, '?…').slice(0, 300)} @ ${m.location().url}`); });
 };
 
 // Le vrai script du plugin, servi par ce Grist, à la place de docs.getgrist.com (inaccessible depuis l'environnement d'essai).
 const pluginSource = await (await fetch(`${GRIST}/grist-plugin-api.js`)).text();
 await ctx.route('https://docs.getgrist.com/grist-plugin-api.js', r => r.fulfill({ contentType: 'text/javascript', body: pluginSource }));
+// Les pages publiées n'ouvrent que https: pour les appels sortants ; le Grist d'essai est en http://localhost.
+// Seul cet ajout est fait à la politique des pages pendant l'essai, le reste est celui du dépôt.
+const { readFileSync } = await import('node:fs');
+for (const file of ['probe/index.html', 'console/public/widget.html']) {
+  const csp = /Content-Security-Policy" content="([^"]*)"/.exec(readFileSync(file, 'utf8'))[1];
+  assert.match(csp, /connect-src 'self' https:;/, `${file} : connect-src 'self' https: seulement`);
+  assert.match(csp, /script-src 'self' 'unsafe-eval' https:\/\/docs\.getgrist\.com\/grist-plugin-api\.js;/, `${file} : script d'API nommé par son adresse entière`);
+  assert.match(csp, /object-src 'none'/);
+}
+// Les pages sont servies par un petit serveur de l'essai qui ajoute à connect-src l'origine du Grist d'essai, et rien d'autre.
+// (Réécrire la page dans le navigateur la ferait passer pour une page publique : Chromium refuserait alors les appels vers localhost.)
+const http = await import('node:http');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+const files = http.createServer((req, res) => {
+  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
+  if (path.includes('..')) { res.writeHead(400).end(); return; }
+  let body;
+  try { body = readFileSync(path); } catch { res.writeHead(404).end(); return; }
+  const ext = path.slice(path.lastIndexOf('.'));
+  if (ext === '.html') body = body.toString('utf8').replace("connect-src 'self' https:;", `connect-src 'self' https: ${new URL(GRIST).origin};`);
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' }).end(body);
+});
+await new Promise(r => files.listen(FILES_PORT, r));
 
 // Connexion (utilisateur par défaut du Grist d'essai), puis une clé API pour piloter par REST.
 const login = await ctx.newPage();
@@ -99,6 +123,21 @@ await con.locator('#s-form').fill(formLink);
 await con.locator('#s-api').fill(GRIST); await con.locator('#s-key').fill(apiKey);
 await con.getByRole('button', { name: 'Enregistrer les réglages' }).click();
 await con.getByText('Réglages enregistrés').waitFor();
+const reglages = await api(`/docs/${dsi.docId}/tables/Reglages/records`);
+assert.ok(!JSON.stringify(reglages).includes(apiKey), 'la clé du compte de service n’est pas écrite dans le document');
+assert.equal(JSON.parse(formSection.fields.shareOptions || '{}').publish, true);
+const depotsRef = (await api(`/docs/${dsi.docId}/tables/_grist_Tables/records`)).records.find(r => r.fields.tableId === 'Depots').id;
+assert.equal(formSection.fields.tableRef, depotsRef, 'le formulaire est sur la table Depots');
+step('réglages enregistrés sans la clé ; formulaire sur la table Depots');
+// Avec le lien du formulaire, sans compte : ajouter une ligne à Depots passe, écrire dans Fiches est refusé.
+const anon = (table, fields) => fetch(`${GRIST}/o/${org.domain}/api/s/${remote.key}/tables/${table}/records`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ records: [{ fields }] }) });
+const forged = { DocId: 'docFaux', RecuLe: new Date().toISOString(), Fiche: JSON.stringify({ docId: 'docFaux', name: 'Fiche forgée', source: 'console' }) };
+const toFiches = await anon('Fiches', { ...forged, Source: 'console' });
+console.log('  lien du formulaire vers Fiches :', toFiches.status);
+assert.ok(!toFiches.ok, 'le lien du formulaire ne peut pas écrire dans Fiches');
+const toDepots = await anon('Depots', forged);
+assert.ok(toDepots.ok, `dépôt dans Depots : ${toDepots.status}`);
+step(`lien du formulaire : Fiches refusée (${toFiches.status}), Depots acceptée`);
 // Le compte d'inventaire se règle dans « Règles de sécurité » : l'adresse de la probe le porte.
 await con.getByRole('button', { name: /Règles de sécurité/ }).click();
 await con.locator('#r-dsi').fill(SERVICE_ACCOUNT);
@@ -140,17 +179,24 @@ await probe.getByRole('button', { name: 'Enregistrer' }).click();
 await probe.locator('#p-name').waitFor();
 step('probe : nom du document saisi');
 
-// 3. Le dépôt dans le Grist de la DSI.
+// 3. Le dépôt dans le Grist de la DSI : rien ne part avant le premier clic.
+const depositOf = async () => (await api(`/docs/${dsi.docId}/tables/Depots/records`)).records.find(r => JSON.parse(r.fields.Fiche).name === 'Document agent');
+await agent.waitForTimeout(3000);
+assert.equal(await depositOf(), undefined, 'aucun dépôt sans geste');
+await probe.getByText(/La fiche part vers localhost:8484/).waitFor();
+step('probe : rien n’est déposé avant le premier « Envoyer maintenant », la destination est dite');
+await probe.getByRole('button', { name: 'Envoyer maintenant' }).click();
 let deposit = null;
 for (let i = 0; i < 20 && !deposit; i++) {
-  const rows = (await api(`/docs/${dsi.docId}/tables/Fiches/records`)).records.filter(r => r.fields.Source === 'probe' && JSON.parse(r.fields.Fiche).name === 'Document agent');
-  deposit = rows[0]; if (!deposit) await new Promise(r => setTimeout(r, 1000));
+  deposit = await depositOf();
+  if (!deposit) await new Promise(r => setTimeout(r, 1000));
 }
 if (!deposit) {
   await probe.getByText('Installation').click();
   console.log('--- ce que dit la probe ---\n' + (await probe.locator('body').innerText()).slice(-500));
 }
-assert.ok(deposit, 'la probe a déposé sa fiche dans Fiches');
+assert.ok(deposit, 'la probe a déposé sa fiche dans Depots');
+assert.equal(deposit.fields.Source, undefined);
 const fiche = JSON.parse(deposit.fields.Fiche);
 assert.equal(fiche.docId, other.docId);
 const probeWidget = fiche.widgets.find(w => w.probe);
@@ -187,6 +233,11 @@ await con2.getByText('Document agent').first().waitFor({ timeout: 30000 }).catch
 await con2.getByRole('button', { name: /Probes/ }).click();
 await con2.locator('section[data-group="ok"] tr[data-track="ok"]').first().waitFor({ timeout: 20000 });
 step('console : la probe est listée dans le suivi');
+// Après un rechargement, la clé (gardée en mémoire seulement) est à saisir de nouveau.
+assert.equal(await con2.locator('#s-key').inputValue(), '');
+await con2.locator('.btn-primary', { hasText: 'Lancer la collecte' }).click();
+await con2.getByText(/Saisissez la clé du compte de service/).first().waitFor({ timeout: 10000 });
+await con2.locator('#s-key').fill(apiKey);
 await con2.locator('.btn-primary', { hasText: 'Lancer la collecte' }).click();
 await con2.getByText(/Dernière collecte/).waitFor({ timeout: 120000 });
 await page.waitForTimeout(3000);
@@ -213,7 +264,7 @@ const probeSection = sections.find(r => r.fields.parentKey === 'custom' && Strin
 assert.ok(probeSection, 'la section de la probe existe');
 await api(`/docs/${other.docId}/apply`, { method: 'POST', body: [['RemoveViewSection', probeSection.id]] });
 const { execFileSync } = await import('node:child_process');
-const out = execFileSync('node', ['console/collector.mjs', '--doc', `${GRIST}/o/${org.domain}/doc/${dsi.docId}`], { env: { ...process.env, DSI_DOC_KEY: apiKey }, encoding: 'utf8' });
+const out = execFileSync('node', ['console/collector.mjs', '--doc', `${GRIST}/o/${org.domain}/doc/${dsi.docId}`], { env: { ...process.env, DSI_DOC_KEY: apiKey, GRIST_SERVICE_KEY: apiKey }, encoding: 'utf8' });
 console.log('  collecteur :', out.trim().split('\n').pop());
 assert.match(out, /Collecte terminée/);
 await page.reload(); await page.waitForTimeout(1500);
@@ -227,8 +278,41 @@ await con2.getByRole('button', { name: /Probes/ }).click();
 await con2.locator('section[data-group="act"] tr.row').first().click();
 await con2.locator('#drawer').getByText('La probe a été retirée').first().waitFor();
 await con2.locator('#drawer').screenshot({ path: '/tmp/shots/real-drawer-removed.png' }).catch(() => {});
+// 6. Les restes d'une version d'avant : une clé dans Reglages, un formulaire publié sur Fiches.
+await api(`/docs/${dsi.docId}/tables/Reglages/records`, { method: 'POST', body: { records: [{ fields: { Cle: 'apiKey', Valeur: 'ancienne-cle-essai' } }] } });
+const fichesRef = (await api(`/docs/${dsi.docId}/tables/_grist_Tables/records`)).records.find(r => r.fields.tableId === 'Fiches').id;
+const old = (await api(`/docs/${dsi.docId}/apply`, { method: 'POST', body: [['CreateViewSection', fichesRef, 0, 'form', null, null]] })).retValues[0];
+const oldShare = (await api(`/docs/${dsi.docId}/apply`, { method: 'POST', body: [['AddRecord', '_grist_Shares', null, { linkId: 'ancien-formulaire', options: JSON.stringify({ publish: true }) }]] })).retValues[0];
+const oldPage = (await api(`/docs/${dsi.docId}/tables/_grist_Pages/records`)).records.find(p => p.fields.viewRef === old.viewRef);
+await api(`/docs/${dsi.docId}/apply`, { method: 'POST', body: [
+  ['UpdateRecord', '_grist_Pages', oldPage.id, { shareRef: oldShare }],
+  ['UpdateRecord', '_grist_Views_section', old.sectionRef, { shareOptions: JSON.stringify({ form: true, publish: true }) }]] });
+await page.reload(); await page.waitForTimeout(1500);
+const oldKey = (await page.evaluate(id => window.gristDocPageModel.gristDoc.get().docComm.getShare(id), 'ancien-formulaire'))?.key;
+assert.ok(oldKey, 'clé de l’ancien formulaire');
+const oldPost = () => fetch(`${GRIST}/o/${org.domain}/api/s/${oldKey}/tables/Fiches/records`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ records: [{ fields: { DocId: 'x', Source: 'console', RecuLe: 'z', Fiche: '{}' } }] }) });
+const before = await oldPost();
+console.log('  ancien formulaire sur Fiches, avant :', before.status);
+assert.ok(before.ok, 'l’ancien formulaire laissait bien écrire dans Fiches');
+await con2.getByRole('button', { name: /Probes/ }).click();
+await con2.getByText(/encore enregistrée dans la table Reglages/).waitFor({ timeout: 20000 });
+await con2.getByRole('button', { name: 'Effacer la clé enregistrée' }).click();
+await con2.getByText(/encore enregistrée dans la table Reglages/).waitFor({ state: 'detached', timeout: 20000 });
+assert.ok(!JSON.stringify(await api(`/docs/${dsi.docId}/tables/Reglages/records`)).includes('ancienne-cle-essai'), 'clé effacée');
+step('console : une ancienne clé dans Reglages est signalée et effacée');
+await con2.getByText(/Un ancien formulaire publié dépose dans la table Fiches/).waitFor({ timeout: 20000 });
+await con2.getByRole('button', { name: 'Dépublier l’ancien formulaire' }).click();
+await con2.getByText(/Un ancien formulaire publié dépose dans la table Fiches/).waitFor({ state: 'detached', timeout: 20000 });
+await page.waitForTimeout(1000);
+const after = await oldPost();
+console.log('  ancien formulaire sur Fiches, après dépublication :', after.status);
+assert.ok(!after.ok, 'l’ancien formulaire n’écrit plus dans Fiches');
+assert.ok((await anon('Depots', forged)).ok, 'le nouveau formulaire marche toujours');
+step(`console : l’ancien formulaire est dépublié (${before.status} → ${after.status}), le nouveau reste ouvert`);
+
 const err = await con2.locator('#notice').textContent().catch(() => '');
 if (err) console.log('  bandeau de la console :', err);
 
 console.log(problems.length ? `\nProblèmes dans la console du navigateur :\n${problems.join('\n')}` : '\nAucune erreur dans la console du navigateur.');
 await browser.close();
+files.close();

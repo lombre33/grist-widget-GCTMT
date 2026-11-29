@@ -19,10 +19,11 @@ export function makeFakeDoc() {
         }
         // Un formulaire : une section « form » sur une page ; publier = une ligne _grist_Shares, reliée à la page, et shareOptions sur la section.
         if (kind === 'CreateViewSection') {
-          const t = meta('_grist_Views_section', ['parentKey', 'shareOptions']);
+          const t = meta('_grist_Views_section', ['parentKey', 'shareOptions', 'tableRef', 'parentId']);
           const pg = meta('_grist_Pages', ['viewRef', 'shareRef']);
-          const id = t.next++; t.rows.push({ id, parentKey: b, shareOptions: '' });
-          const viewRef = id + 100; pg.rows.push({ id: pg.next++, viewRef, shareRef: 0 });
+          const id = t.next++; const viewRef = id + 100;
+          t.rows.push({ id, parentKey: b, shareOptions: '', tableRef: name, parentId: viewRef });
+          pg.rows.push({ id: pg.next++, viewRef, shareRef: 0 });
           results.push({ sectionRef: id, viewRef }); continue;
         }
         if (kind === 'UpdateRecord' && name === '_grist_Views') { meta('_grist_Views', ['name']); continue; }
@@ -34,6 +35,7 @@ export function makeFakeDoc() {
         if (kind === 'BulkAddRecord') a.forEach((_, i) => t.rows.push({ id: t.next++, ...Object.fromEntries(Object.keys(b).map(k => [k, b[k][i]])) }));
         else if (kind === 'AddRecord') t.rows.push({ id: t.next++, ...b });
         else if (kind === 'UpdateRecord') Object.assign(t.rows.find(r => r.id === a), b);
+        else if (kind === 'BulkRemoveRecord') t.rows = t.rows.filter(r => !a.includes(r.id));
         else throw new Error(`action inconnue : ${kind}`);
       }
       return { retValues: results };

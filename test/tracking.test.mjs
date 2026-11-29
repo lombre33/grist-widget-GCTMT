@@ -188,7 +188,7 @@ test('console dans un document Grist : un document disparu garde sa dernière vu
   const inst = instance();
   const b = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } } });
   await b.prepare();
-  await b.saveSettings({ gristUrl: 'https://grist.exemple.fr', apiKey: 'k' });
+  await b.saveSettings({ gristUrl: 'https://grist.exemple.fr' });
   // La collecte passe par makeApiFetch : on lui donne un fetch qui répond comme l'instance.
   const fetchFn = async url => {
     const path = url.replace('https://grist.exemple.fr', '');
@@ -196,19 +196,19 @@ test('console dans un document Grist : un document disparu garde sa dernière vu
     catch (e) { return { ok: false, status: e.status, json: async () => ({}), text: async () => e.detail || '' }; }
   };
   const b2 = createGristBackend({ grist: { docApi: { fetchTable: async n => doc.fetchTable(n), applyUserActions: async a => doc.applyUserActions(a) } }, fetchFn });
-  const one = await b2.collect();
+  const one = await b2.collect(null, { apiKey: 'k' });
   assert.equal(one.docs.length, 4);
   const seenAt = doc.tables.get('Fiches').rows.find(r => r.DocId === 'c').RecuLe;
   inst.state.listed = new Set(['a', 'b', 'd']); inst.state.errors = { c: [403, 'No view access'] };
   await new Promise(r => setTimeout(r, 5));
-  const two = await b2.collect();
+  const two = await b2.collect(null, { apiKey: 'k' });
   const c = two.docs.find(f => f.docId === 'c');
   assert.equal(c.gone.status, 'forbidden');
   assert.equal(doc.tables.get('Fiches').rows.find(r => r.DocId === 'c').RecuLe, seenAt, 'la date de dernière vue est gardée');
   assert.ok(two.alerts.some(a => a.docId === 'c' && a.rule === 'account-lost'));
   assert.equal(two.lastCollectInfo.complete, true);
   inst.state.listed = new Set(['a', 'b', 'c', 'd']); inst.state.errors = {};
-  const three = await b2.collect();
+  const three = await b2.collect(null, { apiKey: 'k' });
   assert.equal(three.docs.find(f => f.docId === 'c').gone, undefined, 'revenu : plus marqué disparu');
   assert.equal(doc.tables.get('Fiches').rows.filter(r => r.DocId === 'c').length, 1, 'une seule ligne par document');
   assert.ok(b);

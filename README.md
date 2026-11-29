@@ -4,7 +4,7 @@ Inventaire des documents Grist d'une même instance, pour une DSI : qui a accès
 
 Le nom vient de « Grist Control to Major Tom » : la console de la DSI est **Ground Control**, la probe posée dans chaque document est **Major Tom**.
 
-Version : **0.5 (POC)**. Licence GPL v3, charte et kit de Grist Factory.
+Version : **0.8 (POC)**. Licence GPL v3, charte et kit de Grist Factory.
 
 ## Le principe
 
@@ -14,8 +14,8 @@ La DSI a un **Grist dédié** (un document à elle). La console y vit comme un w
  Document Grist de la DSI                          Documents des agents
  ┌───────────────────────────────┐                 ┌─────────────────────────────┐
  │ Widget Ground Control         │  API + clé du   │ Major Tom (probe, widget en │
- │  · tables : Fiches, Politique,│◄─ compte de ────│  accès complet)             │
- │    Alertes, Reglages          │   service       │  · crée les 2 règles du     │
+ │  · tables : Fiches, Depots,   │◄─ compte de ────│  accès complet)             │
+ │    Politique, Alertes, Regl. │   service       │  · crée les 2 règles du     │
  │  · collecte par l'API         │                 │    compte, aide à l'inviter │
  │  · règles de sécurité         │◄── formulaire ──│  · dépose sa fiche          │
  └───────────────────────────────┘    publié       │  · montre les alertes       │
@@ -55,8 +55,44 @@ npm run demo            # console de démonstration : http://localhost:8787
 
 Testé en essais Node : le moteur de règles, la construction des fiches, la collecte par l'API et par la probe (réponses simulées), la console dans un faux document Grist, le serveur Node. Testé dans Chromium contre un faux Grist : les écrans de la console et de la probe.
 
-**Testé dans un vrai Grist** (image Docker `gristlabs/grist`, vrai `grist-plugin-api.js`, `npm run test:real`) : chargement des deux widgets (politique de sécurité des pages), création des tables, création et publication du formulaire par le widget, dépôt de la fiche par la probe dans le Grist de la DSI (`POST /api/s/{clé}/tables/Fiches/records`), fiche sans aucune donnée, création des deux règles du compte (`rec.id > 0` accepté par Grist), collecte par l'API depuis le navigateur (CORS ouvert sur cette instance) et la probe listée dans la console.
+**Testé dans un vrai Grist** (image Docker `gristlabs/grist`, vrai `grist-plugin-api.js`, `npm run test:real`) : chargement des deux widgets (politique de sécurité des pages), création des tables, création et publication du formulaire par le widget, dépôt de la fiche par la probe dans le Grist de la DSI (`POST /api/s/{clé}/tables/Depots/records`, l'écriture dans `Fiches` avec ce lien étant refusée), fiche sans aucune donnée, création des deux règles du compte (`rec.id > 0` accepté par Grist), collecte par l'API depuis le navigateur (CORS ouvert sur cette instance) et la probe listée dans la console.
 
 **Testé avec deux utilisateurs** (`npm run test:acl`) : le compte invité en lecteur ne lit aucune donnée (records, sql, download, csv, xlsx) mais lit la structure ; un document qui a déjà des règles de table fuyait, c'est corrigé. **Les personnes** ne sont pas lisibles par ce compte (limite de Grist) : la probe les lit avec la session du propriétaire, ou la personne les importe (voir le guide).
 
 **Pas encore vérifié** : le comportement d'une instance dont le CORS est fermé, un Grist hébergé (docs.getgrist.com ou instance DINUM : versions et réglages peuvent différer). Le bouton « Tester la connexion » de la console dit lequel de ces cas bloque.
+
+## Niveau d'accès demandé
+
+Les deux widgets demandent l'accès **complet** au document où ils sont posés.
+
+- **Console** : elle crée ses tables (`Fiches`, `Depots`, `Politique`, `Alertes`, `Reglages`), y écrit les fiches et vos réglages, crée et publie le formulaire de dépôt. Elle ne lit aucun autre document par ce widget : la collecte passe par l'API avec la clé du compte de service.
+- **Probe** : elle lit la structure du document (tables `_grist_*` : pages, widgets, règles, partages), jamais les tables de données, sauf la colonne d'adresses d'une table d'appairage des règles (désactivable). Elle écrit les deux règles du compte d'inventaire (au clic d'un propriétaire) et ses propres options de widget (dernier numéro d'action vu, dernière fiche envoyée, nom saisi).
+
+## Adresses que les widgets appellent
+
+- `https://docs.getgrist.com/grist-plugin-api.js` · script · le script d'API des widgets de Grist · non
+- serveur Grist de la personne · connect · probe : la structure du document par son jeton (`/access`, `/webhooks`, `/states`, `/snapshots`) · non
+- Grist de la DSI · connect · probe : dépôt de la fiche dans le formulaire publié (`/api/s/{clé}/tables/Depots/records`) · oui, après un geste (premier « Envoyer maintenant »)
+- instance à inventorier · connect · console : collecte par l'API avec la clé du compte de service · non (aucune donnée lue)
+
+Les pages ouvrent `connect-src 'self' https:` : l'hôte Grist de la personne et celui de la DSI ne sont pas connus d'avance. Limite : toute adresse `https` est alors joignable. Aucune bibliothèque externe n'est chargée.
+
+## Stockage
+
+`localStorage` garde la langue et le thème choisis (`gc_lang`, `gc_theme`) et, pour la probe, l'adresse de configuration collée à la main (`gc_probe_cfg`) ; quand les options du widget sont refusées, la probe y garde aussi son état. Chaque accès est sous `try/catch` et les widgets marchent sans. La clé du compte de service n'est gardée nulle part (mémoire de la page seulement).
+
+## Sécurité
+
+Consignes suivies : celles des widgets de Grist Factory (règles S1 à S9). Failles : voir [SECURITY.md](SECURITY.md), jamais d'issue publique.
+
+- S1 · tenue · politique de sécurité dans chaque page (`<meta http-equiv="Content-Security-Policy">`)
+- S2 · tenue · `default-src 'none'`, `object-src`, `base-uri`, `form-action` à `'none'`
+- S3 · tenue, avec l'exception dite · `connect-src 'self' https:` (serveur Grist de la personne), `img-src`, `font-src` sur `'self'`, `frame-src` et `worker-src` à `'none'`
+- S4 · tenue · `script-src 'self' 'unsafe-eval'` et le script d'API de Grist par son adresse entière ; `style-src 'unsafe-inline'` pour les styles que pose ce script
+- S5 · tenue · aucune bibliothèque externe ; le kit de Grist Factory est copié dans `kit/`
+- S6 · tenue · aucune donnée envoyée à un service tiers ; la fiche ne part vers le Grist de la DSI qu'après un premier geste ; aucun secret dans le dépôt ni dans les documents
+- S7 · tenue · `.github/dependabot.yml` (aucune dépendance npm aujourd'hui)
+- S8 · non tenue · le relais des appels bloqués ne sert qu'aux apps hébergées dans GFS
+- S9 · tenue · `SECURITY.md` à la racine
+
+**Vérifié dans un vrai Grist** (Docker, `npm run test:real`, Chromium) : les deux pages démarrent avec cette politique (seul ajout pendant l'essai : l'origine `http://localhost` du Grist d'essai dans `connect-src`) ; le lien du formulaire écrit dans `Depots` et se voit refuser `Fiches` (403) ; un ancien formulaire sur `Fiches` est dépublié par la console (200 puis 403) ; la clé n'est pas écrite dans `Reglages`. **Pas vérifié** : la page servie par GitHub Pages avec le vrai script de `docs.getgrist.com`, Firefox, l'instance de la DINUM.

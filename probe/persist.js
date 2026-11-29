@@ -29,3 +29,9 @@ export function ficheHash(fiche) {
   const { collectedAt, lastAction, lastActionAt, lastActionFirst, ...rest } = fiche;
   return JSON.stringify(rest);
 }
+
+// Les champs d'un dépôt. La table Depots (console 0.8) ne reçoit que la fiche ; l'ancienne table Fiches attend aussi la source.
+export function depotFields(table, fiche, at) {
+  const fields = { DocId: fiche.docId, RecuLe: at, Fiche: JSON.stringify(fiche) };
+  return table === 'Fiches' ? { ...fields, Source: 'probe' } : fields;
+}

@@ -9,7 +9,7 @@ import { evaluate, mergePolicy, countBySeverity, SEVERITIES } from '../shared/ru
 import { decodePolicy, policyHash } from '../shared/policy-url.js';
 import { STRINGS } from './strings.js';
 import { collect, parseAccessImport, dateLastAction } from './collect.js';
-import { createPersist, expectedAfterWrite, ficheHash } from './persist.js';
+import { createPersist, expectedAfterWrite, ficheHash, depotFields } from './persist.js';
 import { blindRulesStatus, planBlindRules, validAccountEmail } from './acl.js';
 
 Theme.init({ storageKey: 'gc_theme' });
@@ -101,7 +101,8 @@ async function run() {
     if (S.cfg.mode === 'grist' && S.cfg.policy) fiche.policyHash = policyHash(S.cfg.policy);
     // `source: 'probe'` : le suivi (probe retirée, silencieuse…) est l'affaire de la console, pas de la probe elle-même.
     S.alerts = evaluate({ ...fiche, source: 'probe', missing: (fiche.missing || []).filter(k => k !== 'access') }, policy);
-    if (S.cfg.mode === 'console' ? S.policy : S.cfg.mode === 'grist') await send();
+    // Rien ne part sans un premier geste : la fiche n'est envoyée d'elle-même qu'après un premier « Envoyer maintenant » (ou un envoi déjà fait).
+    if (sendAllowed() && (S.cfg.mode === 'console' ? S.policy : S.cfg.mode === 'grist')) await send();
   } catch (e) {
     S.error = e.message || String(e);
   }
@@ -113,6 +114,10 @@ async function run() {
 
 const DAY_MS = 24 * 3600 * 1000;
 
+const sendAllowed = () => Boolean(S.persisted?.sendConsent || S.persisted?.sent);
+// L'hôte qui reçoit la fiche, dit à la personne avant le premier envoi.
+const sendHost = () => { try { return new URL(S.cfg.mode === 'grist' ? S.cfg.grist : S.cfg.url).host; } catch { return ''; } };
+
 // Dans le Grist de la DSI, chaque dépôt ajoute une ligne : on ne dépose que si la fiche a changé, ou une fois par jour.
 async function sendToGrist(force) {
   const fiche = S.fiche;
@@ -122,7 +127,7 @@ async function sendToGrist(force) {
   const at = new Date().toISOString();
   const res = await fetch(`${S.cfg.grist}/api/s/${encodeURIComponent(S.cfg.share)}/tables/${encodeURIComponent(S.cfg.table)}/records`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ records: [{ fields: { DocId: fiche.docId, Source: 'probe', RecuLe: at, Fiche: JSON.stringify(fiche) } }] }),
+    body: JSON.stringify({ records: [{ fields: depotFields(S.cfg.table, fiche, at) }] }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   S.persisted ??= {};
@@ -141,7 +146,13 @@ async function send(force = false) {
   }
 }
 
-async function sendNow() { S.busy = true; render(); await send(true); S.busy = false; render(); }
+async function sendNow() {
+  S.busy = true; render();
+  if (!S.persisted?.sendConsent) { S.persisted ??= {}; S.persisted.sendConsent = new Date().toISOString(); S.dirty = true; }
+  await send(true);
+  if (S.dirty) { await persist.write(S.persisted); S.dirty = false; S.silentNext = true; }
+  S.busy = false; render();
+}
 
 // ---------- Installation : les deux règles du compte d'inventaire ----------
 async function importAccess(text) {
@@ -308,6 +319,7 @@ function renderSetup() {
 
   out.push(step(4, 'p.step3', { done: Boolean(S.send?.ok), locked: false },
     h('p', {}, S.send?.ok ? t('p.step3.done', { date: fmtDate(S.send.at) }) : t('p.step3.help')),
+    !sendAllowed() ? h('p', { class: 'help' }, t('p.step3.consent', { host: sendHost() })) : null,
     S.send && !S.send.ok ? h('p', {}, chip('critical', 'alert', t('p.step3.failed', { reason: S.send.reason }))) : null,
     h('div', { class: 'p-actions' }, h('button', { class: 'btn', disabled: S.busy || !S.fiche, on: { click: sendNow } }, icon('probe'), t('p.step3.do')))));
   return out;

@@ -24,6 +24,9 @@ await page.waitForFunction(() => window.__applied.length === 3);
 await page.getByText('Règles en place').waitFor();
 scenario.invited = 'viewers';
 await page.getByRole('button', { name: /J’ai invité le compte/ }).click();
+// Rien ne part sans un premier geste : la destination est dite, puis la personne envoie.
+await page.getByText(/La fiche part vers localhost:8787/).waitFor();
+await page.getByRole('button', { name: 'Envoyer maintenant' }).click();
 await page.getByText('Inventaire actif').waitFor();
 console.log('probe : installation de bout en bout ok');
 

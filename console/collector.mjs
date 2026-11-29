@@ -3,9 +3,11 @@
 // Pourquoi : un navigateur ne peut pas appeler l'API d'une instance Grist depuis un autre site avec une clé (Grist refuse Authorization aux origines non fiables, constaté),
 // alors qu'un programme n'a pas cette contrainte. Les résultats sont écrits dans le même document Grist de la DSI : la console les affiche comme d'habitude.
 //
-//   DSI_DOC_KEY=<clé API qui peut écrire dans le document de la DSI> node console/collector.mjs --doc https://grist.exemple.fr/o/dsi/doc/ID
+//   DSI_DOC_KEY=<clé API qui peut écrire dans le document de la DSI> GRIST_SERVICE_KEY=<clé API du compte de service> \
+//     node console/collector.mjs --doc https://grist.exemple.fr/o/dsi/doc/ID
 //
-// L'instance à inventorier et la clé du compte de service sont lues dans la table Reglages de ce document (vue « Probes » de la console).
+// L'instance à inventorier est lue dans la table Reglages de ce document (vue « Probes » de la console).
+// Les deux clés ne viennent que de l'environnement (secret de la tâche planifiée) : aucune n'est écrite dans un document ni dans le dépôt.
 // Aucune donnée n'est lue dans les documents inventoriés.
 import { createGristBackend } from './public/backend-grist.js';
 
@@ -38,14 +40,16 @@ export function restGrist({ api, docId, key, fetchFn = fetch }) {
   } };
 }
 
-export async function runCollector({ docUrl, key, fetchFn = fetch, log = console.log }) {
+export async function runCollector({ docUrl, key, serviceKey, fetchFn = fetch, log = console.log }) {
   if (!key) throw new Error('clé du document de la DSI absente (variable DSI_DOC_KEY)');
   const { api, docId } = parseDocUrl(docUrl);
   const grist = restGrist({ api, docId, key, fetchFn });
   const backend = createGristBackend({ grist, fetchFn });
   const before = await backend.load();
   if (before.setup?.missing?.length) throw new Error('le document n’est pas préparé : ouvrez la console dans ce document et cliquez sur « Créer les tables »');
-  const data = await backend.collect(progress => { if (progress?.progress) log(`  ${progress.progress.done}/${progress.progress.total} documents`); });
+  if (before.storedKey) log('Attention : une clé est encore enregistrée dans la table Reglages. Elle n’est plus utilisée : effacez-la depuis la console (vue Probes).');
+  const data = await backend.collect(progress => { if (progress?.progress) log(`  ${progress.progress.done}/${progress.progress.total} documents`); }, { apiKey: serviceKey })
+    .catch(e => { throw e.message === 'key' ? new Error('clé du compte de service absente (variable GRIST_SERVICE_KEY)') : e; });
   const probes = data.docs.filter(d => d.source !== 'console').length;
   log(`Collecte terminée : ${data.docs.length} documents, ${probes} avec une probe, ${data.alerts.filter(a => !a.ignored).length} alertes.`);
   return data;
@@ -53,6 +57,6 @@ export async function runCollector({ docUrl, key, fetchFn = fetch, log = console
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const arg = name => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : null; };
-  runCollector({ docUrl: arg('doc') || process.env.DSI_DOC_URL, key: process.env.DSI_DOC_KEY })
+  runCollector({ docUrl: arg('doc') || process.env.DSI_DOC_URL, key: process.env.DSI_DOC_KEY, serviceKey: process.env.GRIST_SERVICE_KEY })
     .catch(e => { console.error(`Échec : ${e.message}`); process.exit(1); });
 }

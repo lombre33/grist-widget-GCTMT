@@ -211,3 +211,10 @@ test('import de la liste : texte copié depuis le visionneur JSON de Firefox (ar
   assert.equal(parseAccessImport('Voici :\n' + JSON.stringify(ACCESS_BODY)).users.length, 2);
   assert.throws(() => parseAccessImport('rien d’utile ici'), /json/);
 });
+
+test('dépôt : la table Depots ne reçoit que la fiche, l’ancienne table Fiches garde la source', async () => {
+  const { depotFields } = await import('../probe/persist.js');
+  const fiche = { docId: 'd1', name: 'N' };
+  assert.deepEqual(Object.keys(depotFields('Depots', fiche, 'T')).sort(), ['DocId', 'Fiche', 'RecuLe']);
+  assert.equal(depotFields('Fiches', fiche, 'T').Source, 'probe');
+});

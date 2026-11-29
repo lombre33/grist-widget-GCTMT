@@ -28,6 +28,7 @@ export const STRINGS = {
   'p.step2.declared': { fr: 'Invitation déclarée : la DSI la confirmera à sa prochaine collecte.', en: 'Invitation declared: the IT department will confirm it at its next collection.' },
   'p.step3': { fr: 'Envoyer la fiche du document à la DSI', en: 'Send the document sheet to the IT department' },
   'p.step3.help': { fr: 'La fiche décrit le document (structure, personnes, widgets, règles). Elle ne contient aucune donnée.', en: 'The sheet describes the document (structure, people, widgets, rules). It contains no data.' },
+  'p.step3.consent': { fr: 'La fiche part vers {host} (le Grist de la DSI) au premier clic sur « Envoyer maintenant ». Ensuite, la probe la renvoie d’elle-même quand le document change, et au plus une fois par jour sinon.', en: 'The sheet goes to {host} (the IT department’s Grist) on the first click on “Send now”. After that, the probe sends it again by itself when the document changes, and at most once a day otherwise.' },
   'p.step3.do': { fr: 'Envoyer maintenant', en: 'Send now' },
   'p.step3.done': { fr: 'Envoyée le {date}', en: 'Sent on {date}' },
   'p.step3.failed': { fr: 'Envoi impossible : {reason}', en: 'Could not send: {reason}' },

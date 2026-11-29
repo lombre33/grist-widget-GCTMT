@@ -1,0 +1,12 @@
+# Suivi des dépendances (règle S7 des consignes de sécurité du kit).
+# Le dépôt n'a aujourd'hui aucune dépendance npm publiée : ce suivi prendra effet dès la première.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
