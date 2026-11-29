@@ -428,6 +428,8 @@ function renderProbes(view) {
   view.append(
     h('h1', {}, t('probes.title')),
     h('p', { class: 'sub' }, t('probes.sub')),
+    // Le suivi d'abord (ce que la DSI regarde chaque jour), les réglages ensuite.
+    ...(d.docs.length ? [h('p', { class: 'muted note' }, icon('info', { size: 14 }), ' ', t(MODE === 'grist' ? 'track.liveGrist' : 'track.liveHttp')), ...sections] : []),
     ...(MODE === 'grist' ? gristSetupSections(d) : []),
     h('section', { class: 'section' }, h('h2', {}, t('probes.steps')),
       h('div', { class: 'card' },
@@ -437,8 +439,6 @@ function renderProbes(view) {
         // L'adresse est longue (elle porte la clé du formulaire et la politique) : on la cache derrière un détail.
         probeUrl ? h('details', { class: 'copy-details' }, h('summary', {}, t('probes.showUrl')), h('code', {}, probeUrl)) : null,
         h('p', { class: 'muted copy-row' }, icon('info', { size: 14 }), t(MODE === 'grist' ? (probeUrl ? 'probes.urlGrist' : 'probes.urlNeedForm') : 'probes.secretNote')))),
-    h('p', { class: 'muted note' }, icon('info', { size: 14 }), ' ', t(MODE === 'grist' ? 'track.liveGrist' : 'track.liveHttp')),
-    ...sections,
   );
 }
 
