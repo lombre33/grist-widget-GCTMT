@@ -15,6 +15,7 @@
     "test:ui": "node test/ui-smoke.mjs && node test/ui-grist.mjs",
     "test:real": "node test/real-grist.mjs",
     "test:acl": "node test/real-acl.mjs",
-    "collect": "node console/collector.mjs"
+    "collect": "node console/collector.mjs",
+    "test:tracking": "node test/real-tracking.mjs"
   }
 }

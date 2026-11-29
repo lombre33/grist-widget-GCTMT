@@ -37,6 +37,12 @@ docker run -d --name grist-fa -p 8485:8484 -e GRIST_SANDBOX_FLAVOR=unsandboxed -
 
 Il joue les actions de la probe sur un document contenant une ligne confidentielle, invite le compte en lecteur et un collègue en éditeur, puis essaie toutes les routes qui pourraient livrer la donnée (`records`, `data`, `sql`, `download`, `download/csv`, `download/xlsx`). Grist garde les droits en mémoire 5 secondes : après un changement de rôle, attendre avant de mesurer.
 
+## L'essai du suivi (deux utilisateurs)
+
+`npm run test:tracking`, sur le même Grist que `test:acl` (port 8485) avec le serveur de fichiers (port 8787). Il installe douze documents comme le fait la probe, collecte avec la clé du compte d'inventaire, ouvre la console dans le vrai Grist, puis casse le suivi de toutes les façons : probe retirée, probe passée en « lecture de la table », corbeille, suppression, accès retiré, compte éditeur, compte propriétaire, règle de lecture des règles retirée, règle de masquage retirée, document jamais installé, probe ancienne. Il vérifie l'état et l'alerte de chaque cas, que la console ouverte se met à jour sans rechargement, puis qu'un document restauré redevient suivi. Les fiches des probes y sont écrites dans Depots par l'API (le dépôt par le formulaire est couvert par `test:real`).
+
+Constats : sans la règle « voir les règles », le compte reçoit une liste de règles vide (200) ; un accès hérité de l'espace survit au retrait de l'accès au document ; les réponses à un document disparu distinguent corbeille, suppression et refus. Liste complète : [acces-constates.md](acces-constates.md).
+
 ## Constats de l'essai réel
 
 - Le script `grist-plugin-api.js` appelle `eval` et pose des styles en ligne : les deux pages de widget autorisent `'unsafe-eval'` et `'unsafe-inline'` (styles).

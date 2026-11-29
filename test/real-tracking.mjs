@@ -63,7 +63,7 @@ const dsiId = await owner.api(`/workspaces/${ws.id}/docs`, { method: 'POST', bod
 const dsiGrist = restGrist({ api: `${GRIST}/api`, docId: dsiId, key: owner.key });
 const backend = createGristBackend({ grist: dsiGrist });
 await backend.prepare();
-await backend.saveSettings({ gristUrl: GRIST, apiKey: service.key });
+await backend.saveSettings({ gristUrl: GRIST });
 {
   const tableRef = flat(await owner.api(`/docs/${dsiId}/tables/_grist_Tables/records`)).find(t => t.tableId === 'Fiches').id;
   const res = await owner.api(`/docs/${dsiId}/apply`, { method: 'POST', body: [['CreateViewSection', tableRef, 0, 'custom', null, null]] });
@@ -88,14 +88,15 @@ const docs = {
 };
 await wait(6000); // Grist garde les droits en mémoire 5 secondes
 
-// Une fiche de probe pour chaque document qui a une probe, comme le dépôt du formulaire (ligne Source=probe). Le dépôt réel par formulaire est couvert par test/real-grist.mjs.
+// Une fiche de probe pour chaque document qui a une probe, comme le dépôt du formulaire (ligne de Depots). Le dépôt réel par formulaire est couvert par test/real-grist.mjs.
 const policy = mergePolicy({});
 const probeFiche = (docId, over = {}) => ({ version: 1, docId, name: null, collectedAt: new Date().toISOString(), collectedBy: 'probe', widgets: null, lastAction: { n: 0 }, probeVersion: PROBE_VERSION, policyHash: policyHash(policy), ...over });
-const deposit = fiches => owner.api(`/docs/${dsiId}/apply`, { method: 'POST', body: [['BulkAddRecord', 'Fiches', fiches.map(() => null), { DocId: fiches.map(f => f.docId), Source: fiches.map(() => 'probe'), RecuLe: fiches.map(f => f.collectedAt), Fiche: fiches.map(f => JSON.stringify(f)) }]] });
+// Les probes déposent dans la table Depots (formulaire public), sans champ Source.
+const deposit = fiches => owner.api(`/docs/${dsiId}/apply`, { method: 'POST', body: [['BulkAddRecord', 'Depots', fiches.map(() => null), { DocId: fiches.map(f => f.docId), RecuLe: fiches.map(f => f.collectedAt), Fiche: fiches.map(f => JSON.stringify(f)) }]] });
 await deposit(Object.entries(docs).filter(([k]) => k !== 'never').map(([k, d]) => probeFiche(d.id, k === 'outdated' ? { probeVersion: '0.5.0' } : {})));
 
 // Première collecte : tout est en ordre.
-const first = await backend.collect();
+const first = await backend.collect(null, { apiKey: service.key });
 const state = (data, d) => { const f = data.docs.find(x => x.docId === d.id); return f ? tracking(f, data.policy, Date.now(), policyHash(data.policy)) : null; };
 for (const k of ['ok', 'removed', 'disabled', 'trash', 'deleted', 'revoked', 'editor', 'owner', 'noSee', 'noHide']) assert.equal(state(first, docs[k]).state, 'ok', `${k} suivi avant les changements`);
 assert.equal(state(first, docs.never).state, 'account-open', 'compte invité sans règles : il lit les données');
@@ -138,7 +139,7 @@ await wait(6000);
 step('changements faits par le propriétaire : probe retirée, probe passée en « lecture de la table », corbeille, suppression, accès retiré, rôles éditeur et propriétaire, règles retirées');
 
 // La collecte suivante (le collecteur ou le bouton) : chaque cas doit être reconnu.
-const second = await backend.collect();
+const second = await backend.collect(null, { apiKey: service.key });
 const expected = { ok: 'ok', removed: 'removed', disabled: 'disabled', trash: 'trash', deleted: 'deleted', revoked: 'account-lost', editor: 'ok', owner: 'account-open', noSee: 'account-open', noHide: 'account-open', never: 'account-open', outdated: 'outdated' };
 const seen = {};
 for (const [k, want] of Object.entries(expected)) { seen[k] = state(second, docs[k])?.state; }
@@ -183,7 +184,7 @@ step('console : fiche et alertes lisibles');
 // Le document revient de la corbeille : il sort de « disparu » à la collecte suivante.
 await owner.api(`/docs/${docs.trash.id}/unremove`, { method: 'POST' });
 await wait(1000);
-const third = await backend.collect();
+const third = await backend.collect(null, { apiKey: service.key });
 assert.equal(state(third, docs.trash).state, 'ok');
 step('document restauré : de nouveau suivi à la collecte suivante');
 
