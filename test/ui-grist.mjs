@@ -92,8 +92,12 @@ console.log('probe : fiche déposée une seule fois, alertes affichées avec la 
 // 4. La console voit la probe.
 await con.reload();
 await con.getByRole('button', { name: /Probes/ }).click();
-await con.getByText('Documents avec une probe (1)').waitFor();
-console.log('console : la probe est listée');
+await con.locator('section[data-group="ok"] tr[data-track="ok"]').first().waitFor();
+await con.getByText('Suivis (1)').waitFor();
+// Les documents de démonstration sans les règles du compte sont « à traiter » (compte non aveugle).
+assert.ok(await con.locator('section[data-group="act"] tr[data-track="account-open"]').count() >= 1, 'compte non aveugle signalé');
+await con.screenshot({ path: '/tmp/shots/ui-suivi.png', fullPage: true }).catch(() => {});
+console.log('console : la probe est listée dans le suivi');
 await con.getByRole('button', { name: /Documents/ }).first().click();
 await con.locator('tr.row', { hasText: 'Probe seule' }).first().click();
 for (const tab of ['Résumé', 'Accès', 'Widgets', 'Règles et partages', 'Structure']) await con.locator('.tab', { hasText: tab }).first().click();

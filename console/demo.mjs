@@ -30,6 +30,17 @@ const WORKSPACES = {
   ],
 };
 
+// Les deux règles que la probe pose pour le compte d'inventaire (probe/acl.js), sur les ressources données.
+const ACCOUNT = 'inventaire@dsi.gouv.fr';
+const MARK = 'Ground Control : compte d’inventaire';
+function blind(acl, extraTargets = []) {
+  const resources = [...acl.resources, { id: 90, tableId: '*', colIds: '*' }, { id: 91, tableId: '*SPECIAL', colIds: 'AccessRules' }];
+  const rules = [...acl.rules,
+    ...[90, ...extraTargets].map((resource, i) => ({ id: 90 + i, resource, aclFormula: `user.Email == '${ACCOUNT}' and rec.id > 0`, permissionsText: '-R', rulePos: 0, memo: MARK })),
+    { id: 99, resource: 91, aclFormula: `user.Email == '${ACCOUNT}'`, permissionsText: '+R', rulePos: 1, memo: MARK }];
+  return { resources, rules };
+}
+
 const user = (email, name, access, parentAccess = null, isMember = true) => ({ id: email.length, email, name, access, parentAccess, isMember });
 
 const DOCS = {
@@ -46,9 +57,9 @@ const DOCS = {
       { id: 11, parentId: 1, parentKey: 'custom', tableRef: 1, title: 'Carte des marchés', options: cv({ mode: 'url', url: 'https://gristlabs.github.io/grist-widget/map/index.html', access: 'read table', widgetId: '@gristlabs/widget-map' }) },
       { id: 12, parentId: 2, parentKey: 'custom', tableRef: 2, title: 'Publipostage+', options: cv({ mode: 'url', url: 'https://lombre33.github.io/publipostageGrist/index.html', access: 'full' }) },
     ],
-    acl: { resources: [{ id: 1, tableId: '*', colIds: '*' }, { id: 2, tableId: 'Fournisseurs', colIds: 'IBAN' }], rules: [
+    acl: blind({ resources: [{ id: 2, tableId: 'Fournisseurs', colIds: 'IBAN' }], rules: [
       { id: 1, resource: 2, aclFormula: 'user.Access != OWNER', permissionsText: '-R', rulePos: 1, memo: 'IBAN masqué' },
-    ] },
+    ] }, [2]),
     shares: [],
     n: 1840,
   },
@@ -65,7 +76,7 @@ const DOCS = {
     sections: [
       { id: 20, parentId: 1, parentKey: 'custom', tableRef: 1, title: 'Export Excel', options: cv({ mode: 'url', url: 'https://cdn.jsdelivr.net/gh/un-auteur/widget-export/index.html', access: 'full' }) },
     ],
-    acl: { resources: [], rules: [] },
+    acl: blind({ resources: [], rules: [] }),
     shares: [{ id: 1, label: 'Formulaire de référencement', options: JSON.stringify({ publish: true }) }],
     n: 312,
   },
@@ -77,7 +88,7 @@ const DOCS = {
     tables: ['Inventaire'],
     views: [{ id: 1, name: 'Inventaire' }],
     sections: [],
-    acl: { resources: [], rules: [] },
+    acl: blind({ resources: [], rules: [] }),
     shares: [],
     n: 95,
   },
@@ -111,7 +122,7 @@ const DOCS = {
     sections: [
       { id: 40, parentId: 1, parentKey: 'custom', tableRef: 1, title: 'Agenda partagé', options: cv({ mode: 'url', url: 'https://lombre33.github.io/grist-widget_AgendaPartage/index.html', access: 'full' }) },
     ],
-    acl: { resources: [], rules: [] },
+    acl: blind({ resources: [], rules: [] }),
     shares: [],
     n: 77,
   },
@@ -140,6 +151,7 @@ export function makeDemoFetch() {
   return async function fetchJson(path) {
     let m;
     if (path === '/api/orgs') return ORGS;
+    if (path === '/api/profile/user') return { email: ACCOUNT, name: 'Compte inventaire DSI' };
     if ((m = path.match(/^\/api\/orgs\/(\d+)\/workspaces$/))) return WORKSPACES[m[1]] || [];
     m = path.match(/^(?:\/o\/[^/]+)?\/api\/docs\/([^/]+)(\/.*)?$/);
     if (!m) fail(404, path);

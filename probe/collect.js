@@ -2,7 +2,9 @@
 // `grist` est injecté (le vrai objet en production, un faux dans les essais). Aucune table de données n'est lue.
 import { emailsFromColumn, buildFiche, columnsToRecords, widgetsFromSections, accessFromDocAccess, aclFromTables, sharesFromTable } from '../shared/fiche.js';
 
-export const PROBE_VERSION = '0.5.0';
+import { PROBE_VERSION } from '../shared/tracking.js';
+
+export { PROBE_VERSION };
 
 async function attempt(errors, part, fn) {
   try { return await fn(); } catch (e) { errors.push({ part, message: String(e?.message || e).slice(0, 160) }); return null; }

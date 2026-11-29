@@ -6,9 +6,9 @@ import { icon } from '../../shared/icons.js';
 import { RULE_STRINGS, alertText } from '../../shared/rules-i18n.js';
 import { STRINGS } from './strings.js';
 import { RULE_IDS, SEVERITIES, hostMatches, countBySeverity } from '../../shared/rules.js';
-import { encodePolicy } from '../../shared/policy-url.js';
+import { encodePolicy, policyHash } from '../../shared/policy-url.js';
 import { probeUrl } from '../../shared/fiche.js';
-import { probeStatus } from '../../shared/rules.js';
+import { tracking, TRACKING_TONE } from '../../shared/tracking.js';
 import { groupRules, PERMISSION_ORDER } from './acl-view.js';
 
 const INVENTORY_MEMO = 'Ground Control : compte d’inventaire';
@@ -71,6 +71,11 @@ const cleanUrl = w => (isProbe(w) ? (probeUrl(w.url) || w.url) : w.url);
 const publicRole = f => f.access?.publicRole || null;
 const fullWidgets = f => (f.widgets || []).filter(w => !isProbe(w) && w.access === 'full');
 const isInactive = f => f.updatedAt && daysSince(f.updatedAt) > S.data.policy.maxInactiveDays;
+// Le suivi du document (shared/tracking.js) : un seul état, du plus grave au plus calme.
+const trackOf = f => tracking(f, S.data.policy, Date.now(), policyHash(S.data.policy));
+const TONE_ICON = { critical: 'alert', warn: 'alert', info: 'info', ok: 'check', muted: 'info' };
+const trackChip = tr => h('span', { class: `chip chip-${TRACKING_TONE[tr.state]}`, title: t(`track.${tr.state}.help`) }, icon(TONE_ICON[TRACKING_TONE[tr.state]], { size: 12 }), t(`track.${tr.state}`));
+const GONE = new Set(['trash', 'deleted', 'missing', 'account-lost']);
 
 // ---------- Barres ----------
 function renderRail() {
@@ -96,7 +101,10 @@ function renderTop() {
     ? t('top.collecting', { done: d?.progress?.done ?? 0, total: d?.progress?.total ?? 0 })
     : d?.collectedAt ? t('top.last', { date: fmtDate(d.collectedAt) }) : t('top.never');
   $('top').replaceChildren(
-    h('div', { class: 'status' }, status, d?.demo ? h('span', { class: 'chip chip-info' }, t('top.demo')) : null),
+    h('div', { class: 'status' }, status,
+      MODE === 'grist' && d?.loadedAt ? h('span', { class: 'muted live', title: t('top.liveHelp') }, ` · ${t('top.live', { time: new Date(d.loadedAt).toLocaleTimeString(I18n.language, { hour: '2-digit', minute: '2-digit' }) })}`) : null,
+      d?.lastCollectInfo && d.lastCollectInfo.complete === false ? h('span', { class: 'chip chip-warn', title: t('top.partialHelp') }, t('top.partial')) : null,
+      d?.demo ? h('span', { class: 'chip chip-info' }, t('top.demo')) : null),
     h('button', { class: 'btn btn-icon btn-quiet', 'aria-label': t('top.theme'), title: t('top.theme'), on: { click: () => Theme.set(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark') } }, icon('moon')),
     h('button', { class: 'btn btn-quiet', title: t('top.lang'), on: { click: () => { I18n.store(I18n.language === 'fr' ? 'en' : 'fr'); location.reload(); } } }, I18n.language === 'fr' ? 'EN' : 'FR'),
     h('button', { class: 'btn btn-primary', disabled: collecting || !d?.configured || setupMissingNow(), on: { click: collect } }, icon('refresh'), t('top.collect')),
@@ -166,8 +174,9 @@ function docTable(rows) {
       const owners = users.filter(u => u.role === 'owners').length;
       const pr = publicRole(f);
       const full = fullWidgets(f).length;
-      return h('tr', { class: 'row', tabindex: 0, on: { click: () => openDrawer(f.docId), keydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDrawer(f.docId); } } } },
-        h('td', {}, h('div', { class: 'name' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
+      const tr = trackOf(f);
+      return h('tr', { class: `row${GONE.has(tr.state) ? ' is-gone' : ''}`, tabindex: 0, on: { click: () => openDrawer(f.docId), keydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDrawer(f.docId); } } } },
+        h('td', {}, h('div', { class: 'name' }, docName(f), GONE.has(tr.state) || tr.state === 'account-open' ? [' ', trackChip(tr)] : null), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
         h('td', { class: 'nowrap' }, f.access ? [h('div', {}, t('docs.people', { n: users.length })), h('div', { class: 'where' }, t('docs.owners', { n: owners }))] : h('span', { class: 'chip chip-muted' }, t('detail.unreadable'))),
         h('td', {}, pr ? h('span', { class: `chip ${pr === 'editors' || pr === 'owners' ? 'chip-critical' : 'chip-warn'}` }, icon('globe', { size: 12 }), t('public.open', { role: t(`role.${pr}`) })) : h('span', { class: 'muted' }, t('public.none'))),
         h('td', {}, f.widgets ? [h('span', { class: 'num' }, String(f.widgets.filter(w => !isProbe(w)).length)), full ? h('span', { class: 'chip chip-warn' }, icon('lock', { size: 12 }), `${full} ${t('access.full').toLowerCase()}`) : null].flat() : h('span', { class: 'chip chip-muted' }, t('detail.unreadable'))),
@@ -282,6 +291,7 @@ function renderRules(view) {
         field('r-domains', 'rules.internalDomains', 'rules.internalDomainsHelp', h('textarea', { id: 'r-domains', spellcheck: 'false', on: { input: e => { p.internalEmailDomains = toList(e.target.value); } } }, lines(p.internalEmailDomains))),
         field('r-dsi', 'rules.dsiAccount', 'rules.dsiAccountHelp', h('input', { id: 'r-dsi', type: 'text', spellcheck: 'false', value: p.dsiAccountEmail || '', on: { input: e => { p.dsiAccountEmail = e.target.value.trim(); } } })),
         field('r-days', 'rules.maxInactive', null, h('input', { id: 'r-days', type: 'number', min: '1', value: String(p.maxInactiveDays), on: { input: e => { p.maxInactiveDays = Math.max(1, Number(e.target.value) || 180); } } })),
+        field('r-silent', 'rules.probeSilent', 'rules.probeSilentHelp', h('input', { id: 'r-silent', type: 'number', min: '1', value: String(p.probeSilentDays), on: { input: e => { p.probeSilentDays = Math.max(1, Number(e.target.value) || 14); } } })),
       )),
     h('div', { class: 'save-bar' },
       h('button', { class: 'btn btn-primary', on: { click: saveRules } }, icon('check'), t('rules.save')),
@@ -369,19 +379,43 @@ function gristSetupSections(d) {
   return out;
 }
 
+// Le suivi en temps réel : un état par document, groupé par ce qu'il demande à la DSI.
+const TRACK_GROUPS = [
+  ['act', ['account-open', 'account-lost', 'trash', 'deleted', 'missing', 'removed', 'disabled']],
+  ['watch', ['silent', 'waiting', 'outdated']],
+  ['ok', ['ok', 'idle']],
+  ['none', ['none']],
+];
+
+function trackDetail(f, tr) {
+  if (GONE.has(tr.state)) return t('track.d.lastSeen', { date: fmtDate(tr.docSeenAt) });
+  if (tr.state === 'account-open') return tr.account?.tooStrong ? t('track.d.role', { role: t(`role.${tr.account.tooStrong}`) }) : t(`track.d.rules.${tr.account?.rules}`);
+  if (tr.state === 'silent') return t(tr.changed ? 'track.d.silentChanged' : 'track.d.silent', { n: tr.silentDays });
+  if (tr.state === 'outdated') return tr.outdated?.variant === 'policy' ? t('track.d.policy') : t('track.d.version', { v: tr.outdated?.version || '?' });
+  if (tr.state === 'idle') return t('track.d.idle', { n: tr.silentDays });
+  return t(`track.${tr.state}.help`);
+}
+
 function renderProbes(view) {
   const d = S.data;
-  const status = new Map(d.docs.map(f => [f.docId, probeStatus(f)]));
-  const removed = d.docs.filter(f => status.get(f.docId).state === 'removed');
-  const withProbe = d.docs.filter(f => f.source !== 'console' && status.get(f.docId).state !== 'removed');
-  const without = d.docs.filter(f => f.source === 'console' && status.get(f.docId).state !== 'removed');
+  const tracked = d.docs.map(f => ({ f, tr: trackOf(f) }));
   const probeUrl = probeAddress(d);
   const copy = text => navigator.clipboard?.writeText(text);
-  const list = (docs, withDate) => docs.length === 0 ? h('div', { class: 'empty' }, withDate ? t('probes.noneSeen') : icon('check', { size: 28 }))
-    : h('table', { class: 'grid' }, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, t('probes.docCol')), withDate ? h('th', { scope: 'col' }, t('probes.lastSeen')) : null)),
-      h('tbody', {}, docs.map(f => h('tr', { class: 'row', tabindex: 0, on: { click: () => openDrawer(f.docId), keydown: e => { if (e.key === 'Enter') openDrawer(f.docId); } } },
-        h('td', {}, h('div', { class: 'name' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
-        withDate ? h('td', {}, fmtDate(status.get(f.docId).seenAt || f.probe?.collectedAt || f.collectedAt)) : null))));
+  const table = items => h('table', { class: 'grid' },
+    h('thead', {}, h('tr', {}, ['doc', 'state', 'detail', 'probe', 'account'].map(c => h('th', { scope: 'col' }, t(`track.col.${c}`))))),
+    h('tbody', {}, items.map(({ f, tr }) => h('tr', { class: 'row', tabindex: 0, 'data-track': tr.state, on: { click: () => openDrawer(f.docId), keydown: e => { if (e.key === 'Enter') openDrawer(f.docId); } } },
+      h('td', {}, h('div', { class: 'name' }, docName(f)), h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › '))),
+      h('td', { class: 'nowrap' }, trackChip(tr)),
+      h('td', { class: 'muted' }, trackDetail(f, tr)),
+      h('td', { class: 'nowrap' }, tr.probeSeenAt ? fmtDate(tr.probeSeenAt) : '—'),
+      h('td', { class: 'nowrap' }, tr.docSeenAt ? fmtDate(tr.docSeenAt) : h('span', { class: 'muted' }, t('track.noCollect')))))));
+  const sections = TRACK_GROUPS.map(([group, states]) => {
+    const items = tracked.filter(x => states.includes(x.tr.state)).sort((a, b) => states.indexOf(a.tr.state) - states.indexOf(b.tr.state) || docName(a.f).localeCompare(docName(b.f)));
+    if (!items.length && group !== 'ok') return null;
+    return h('section', { class: 'section', 'data-group': group }, h('h2', {}, `${t(`track.g.${group}`)} (${items.length})`),
+      h('p', { class: 'muted note' }, t(`track.g.${group}.help`)),
+      h('div', { class: 'card table-wrap' }, items.length ? table(items) : h('div', { class: 'empty' }, t('probes.noneSeen'))));
+  });
   view.append(
     h('h1', {}, t('probes.title')),
     h('p', { class: 'sub' }, t('probes.sub')),
@@ -394,9 +428,8 @@ function renderProbes(view) {
         // L'adresse est longue (elle porte la clé du formulaire et la politique) : on la cache derrière un détail.
         probeUrl ? h('details', { class: 'copy-details' }, h('summary', {}, t('probes.showUrl')), h('code', {}, probeUrl)) : null,
         h('p', { class: 'muted copy-row' }, icon('info', { size: 14 }), t(MODE === 'grist' ? (probeUrl ? 'probes.urlGrist' : 'probes.urlNeedForm') : 'probes.secretNote')))),
-    removed.length ? h('section', { class: 'section' }, h('h2', {}, `${t('probes.removed')} (${removed.length})`), h('p', { class: 'muted note' }, t('probes.removedHelp')), h('div', { class: 'card table-wrap' }, list(removed, true))) : null,
-    h('section', { class: 'section' }, h('h2', {}, `${t('probes.installed')} (${withProbe.length})`), h('div', { class: 'card table-wrap' }, list(withProbe, true))),
-    h('section', { class: 'section' }, h('h2', {}, `${t('probes.missing')} (${without.length})`), h('div', { class: 'card table-wrap' }, list(without, false))),
+    h('p', { class: 'muted note' }, icon('info', { size: 14 }), ' ', t(MODE === 'grist' ? 'track.liveGrist' : 'track.liveHttp')),
+    ...sections,
   );
 }
 
@@ -555,7 +588,7 @@ function renderDrawer() {
       h('div', { class: 'grow' },
         h('h2', { id: 'drawer-title' }, docName(f)),
         h('div', { class: 'where' }, [f.org, f.workspace].filter(Boolean).join(' › ')),
-        h('div', { class: 'status-line' }, worst ? sevChip(worst, t('drawer.status.alerts', { n: alerts.length })) : h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('drawer.status.ok')))),
+        h('div', { class: 'status-line' }, worst ? sevChip(worst, t('drawer.status.alerts', { n: alerts.length })) : h('span', { class: 'chip chip-ok' }, icon('check', { size: 12 }), t('drawer.status.ok')), ' ', trackChip(trackOf(f)))),
       f.url ? h('a', { class: 'btn btn-sm', href: f.url, target: '_blank', rel: 'noopener noreferrer' }, icon('external', { size: 13 }), t('detail.open')) : null,
       h('button', { class: 'btn btn-icon btn-sm btn-quiet', 'aria-label': t('detail.close'), on: { click: closeDrawer } }, icon('close'))),
     h('div', { class: 'tiles' },
@@ -592,3 +625,20 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.openDoc)
 await refresh();
 if (S.data?.setup?.missing.length) S.view = 'probes';
 render();
+
+// Vue en temps réel : dans le document de la DSI, les fiches des probes arrivent par le formulaire et celles du collecteur par l'API.
+// On relit les tables toutes les 30 secondes (et au retour sur l'onglet) ; on ne redessine que si quelque chose a changé, et jamais pendant une saisie.
+const signature = d => JSON.stringify([d?.docs?.map(f => [f.docId, f.collectedAt, f.probe?.collectedAt, f.gone?.status]), d?.alerts?.map(a => [a.key, a.ignored]), d?.collectedAt, d?.setup?.missing]);
+const typing = () => ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+async function liveTick() {
+  if (document.hidden || S.busy || S.data?.collecting || S.draft || typing()) return;
+  let next;
+  try { next = await backend.load(); } catch { return; }
+  const changed = signature(next) !== signature(S.data);
+  S.data = next;
+  if (changed) render(); else renderTop();
+}
+if (MODE === 'grist') {
+  setInterval(liveTick, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) liveTick(); });
+}

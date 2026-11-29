@@ -5,6 +5,16 @@ import {
   buildFiche, restRecords, widgetsFromSections, accessFromDocAccess, aclFromTables, sharesFromTable,
 } from '../shared/fiche.js';
 import { evaluate, mergePolicy } from '../shared/rules.js';
+import { goneStatus } from '../shared/tracking.js';
+import { blindRulesStatus } from '../probe/acl.js';
+
+// Le compte d'inventaire dans la réponse de /access : un lecteur n'y voit que lui-même (`personal: true`), un éditeur voit plus. Son rôle effectif : direct ou hérité de l'espace ou de l'organisation.
+export function accountFromAccess(body, email) {
+  if (!body || !email) return null;
+  const me = (body.users || []).find(u => (u.email || '').toLowerCase() === email.toLowerCase());
+  if (!me) return null;
+  return { email: email.toLowerCase(), role: me.access || me.parentAccess || null, inherited: !me.access && Boolean(me.parentAccess) };
+}
 
 // L'adresse de l'instance telle qu'on la tape : avec ou sans https://, avec un « / » ou « /api » de trop.
 export function normalizeBaseUrl(input) {
@@ -50,7 +60,7 @@ async function attempt(errors, part, fn) {
   try { return await fn(); } catch (e) { errors.push({ part, status: e.status || null, message: e.message }); return null; }
 }
 
-export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl }) {
+export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl, accountEmail = null }) {
   const errors = [];
   // Sur une instance à plusieurs orgs, les routes d'un document passent par /o/{domaine}.
   const prefix = org.domain ? `/o/${encodeURIComponent(org.domain)}` : '';
@@ -79,13 +89,23 @@ export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl }) {
     });
   }
 
+  // Le compte d'inventaire : son rôle, et ses deux règles (celle qui masque les lignes, celle qui laisse lire les règles). Sans la seconde, Grist rend une liste de règles VIDE
+  // (constaté : 200 et zéro ligne) : « aucune règle visible » ne veut donc pas dire « aucune règle ».
+  const account = accountFromAccess(accessBody, accountEmail);
+  if (account && aclResources && aclRules) {
+    const status = blindRulesStatus(aclResources, aclRules, accountEmail);
+    account.rules = { ...status, visible: aclRules.length > 0 };
+  }
+
   const docUrl = gristUrl ? `${gristUrl.replace(/\/+$/, '')}${prefix}/doc/${encodeURIComponent(doc.urlId || doc.id)}` : null;
   return buildFiche({
     docId: doc.id,
     name: doc.name,
     workspace: workspace.name,
     org: org.name,
+    orgDomain: org.domain || null,
     url: docUrl,
+    account,
     updatedAt: doc.updatedAt || null,
     lastAction: states?.states?.[0] ? { n: states.states[0].n, h: states.states[0].h } : null,
     collectedBy: 'console',
@@ -101,13 +121,17 @@ export async function collectDoc(fetchJson, { doc, workspace, org, gristUrl }) {
   });
 }
 
-export async function collectAll(fetchJson, { gristUrl, policy, onProgress } = {}) {
+// `known` : les documents déjà connus de la console ({ docId, orgDomain }). Ceux que la collecte ne voit plus sont classés un par un (corbeille, supprimé, accès retiré).
+// `complete` est faux si une organisation n'a pas pu être lue : on ne conclut alors à aucune disparition.
+export async function collectAll(fetchJson, { gristUrl, policy, onProgress, known = [] } = {}) {
   const startedAt = new Date().toISOString();
   const orgs = await fetchJson('/api/orgs');
+  const accountEmail = await fetchJson('/api/profile/user').then(u => u?.email || null).catch(() => null);
   const jobs = [];
   const seen = new Set();
+  let complete = true;
   for (const org of orgs) {
-    const workspaces = await fetchJson(`/api/orgs/${org.id}/workspaces`).catch(() => []);
+    const workspaces = await fetchJson(`/api/orgs/${org.id}/workspaces`).catch(() => { complete = false; return []; });
     for (const workspace of workspaces) {
       for (const doc of workspace.docs || []) {
         if (seen.has(doc.id)) continue;
@@ -118,13 +142,25 @@ export async function collectAll(fetchJson, { gristUrl, policy, onProgress } = {
   }
   let done = 0;
   const docs = await pool(jobs, 3, async job => {
-    const fiche = await collectDoc(fetchJson, { ...job, gristUrl });
+    const fiche = await collectDoc(fetchJson, { ...job, gristUrl, accountEmail });
     onProgress?.(++done, jobs.length);
     return fiche;
   });
+  const gone = [];
+  if (complete) {
+    const lost = known.filter(k => k?.docId && !seen.has(k.docId));
+    await pool(lost, 3, async k => {
+      const prefix = k.orgDomain ? `/o/${encodeURIComponent(k.orgDomain)}` : '';
+      let error = null;
+      try { await fetchJson(`${prefix}/api/docs/${encodeURIComponent(k.docId)}/states`); } catch (e) { error = e; }
+      // Lisible par un appel direct mais absent des listes, ou réseau coupé : on ne conclut rien.
+      if (!error || error.network) return;
+      gone.push({ docId: k.docId, status: goneStatus(error) });
+    });
+  }
   const merged = mergePolicy(policy);
   const alerts = docs.flatMap(f => evaluate(f, merged));
-  return { startedAt, collectedAt: new Date().toISOString(), docs, alerts };
+  return { startedAt, collectedAt: new Date().toISOString(), docs, alerts, gone, complete, accountEmail };
 }
 
 // « Tester la connexion » : dit en une phrase ce qui bloque. kind : ok | network | auth | http.

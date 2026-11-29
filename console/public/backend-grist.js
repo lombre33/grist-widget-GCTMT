@@ -65,12 +65,13 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       const now = new Date().toISOString();
       await apply(bulkAdd('Alertes', snap.added.map(Cle => ({ Cle, VueLe: now, Ignoree: '' }))));
     }
-    const lastCollect = rows.filter(r => r.Source === 'console').map(r => r.RecuLe).sort().pop() || null;
+    const lastInfo = parse(settings.lastCollect, null);
+    const lastCollect = lastInfo?.at || rows.filter(r => r.Source === 'console').map(r => r.RecuLe).sort().pop() || null;
     return {
       mode: 'grist', docs: snap.docs, alerts: snap.alerts, policy, collectedAt: lastCollect, collecting: false, progress: null, error: null,
       demo: settings.gristUrl === 'demo', configured: Boolean(settings.gristUrl && (settings.gristUrl === 'demo' || settings.apiKey)),
       probeCount: new Set(Object.keys(entries).filter(id => entries[id].probe)).size,
-      setup: { missing }, settings,
+      setup: { missing }, settings, lastCollectInfo: lastInfo, loadedAt: new Date().toISOString(),
     };
   }
 
@@ -135,18 +136,30 @@ export function createGristBackend({ grist, fetchFn = fetch }) {
       const fetchJson = s.gristUrl === 'demo' ? makeDemoFetch() : makeApiFetch({ baseUrl: s.gristUrl, apiKey: s.apiKey, fetchFn });
       const policy = mergePolicy(parse(settingsOf(t.Politique).policy, DEFAULT_POLICY));
       const base = await load();
+      const consoleRows = (t.Fiches || []).filter(r => r.Source === 'console');
+      const known = consoleRows.map(r => { const f = parse(r.Fiche, {}); return { docId: r.DocId, orgDomain: f.orgDomain || null }; });
       const result = await collectAll(fetchJson, {
+        known,
         gristUrl: s.gristUrl === 'demo' ? 'https://grist.exemple.fr' : s.gristUrl, policy,
         onProgress: (done, total) => onChange?.({ ...base, collecting: true, progress: { done, total } }),
       });
       // Une ligne par document pour la source « console » : on met à jour la ligne existante, on ajoute les autres.
-      const existing = new Map((t.Fiches || []).filter(r => r.Source === 'console').map(r => [r.DocId, r.id]));
+      const existing = new Map(consoleRows.map(r => [r.DocId, r.id]));
       const actions = []; const fresh = [];
       for (const f of result.docs) {
         const row = { DocId: f.docId, Source: 'console', RecuLe: result.collectedAt, Fiche: JSON.stringify(f) };
         if (existing.has(f.docId)) actions.push(['UpdateRecord', 'Fiches', existing.get(f.docId), { RecuLe: row.RecuLe, Fiche: row.Fiche }]); else fresh.push(row);
       }
+      // Les documents que la collecte ne voit plus : la fiche garde la dernière vue (RecuLe inchangé) et note pourquoi (corbeille, supprimé, accès retiré).
+      for (const g of result.gone) {
+        const row = consoleRows.find(r => r.DocId === g.docId);
+        const old = row && parse(row.Fiche);
+        if (!old) continue;
+        const gone = { status: g.status, since: old.gone?.status === g.status ? old.gone.since : result.collectedAt, checkedAt: result.collectedAt };
+        actions.push(['UpdateRecord', 'Fiches', row.id, { Fiche: JSON.stringify({ ...old, gone }) }]);
+      }
       await apply([...actions, ...bulkAdd('Fiches', fresh)]);
+      await upsertKeyed('Reglages', 'lastCollect', 'Valeur', JSON.stringify({ at: result.collectedAt, complete: result.complete, docs: result.docs.length, gone: result.gone.length, account: result.accountEmail || '' }), t.Reglages);
       const done = await load();
       onChange?.(done);
       return done;

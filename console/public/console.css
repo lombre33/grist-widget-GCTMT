@@ -173,3 +173,7 @@ table.mini tr:first-child td { border-top: 0; }
 .copy-details code { display: block; max-height: 96px; overflow: auto; margin-top: 6px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--surface-sunken); font-family: var(--gc-mono); font-size: 12px; overflow-wrap: anywhere; }
 
 .cmd { display: block; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-sunken); font-family: var(--gc-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+
+/* Suivi : un document disparu reste dans la liste, en retrait. */
+tr.row.is-gone .name { color: var(--text-muted); }
+.status .live { font-size: 12px; }

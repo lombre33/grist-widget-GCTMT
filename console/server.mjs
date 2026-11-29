@@ -65,11 +65,12 @@ async function runCollect() {
       gristUrl: GRIST_URL || 'https://grist.exemple.fr',
       policy: await getPolicy(),
       onProgress: (done, total) => { state.progress = { done, total }; },
+      known: Object.entries(state.docs).filter(([, e]) => e.console).map(([docId, e]) => ({ docId, orgDomain: e.console.orgDomain || null })),
     });
-    const seen = new Set();
-    for (const f of result.docs) {
-      seen.add(f.docId);
-      state.docs[f.docId] = { ...(state.docs[f.docId] || {}), console: f };
+    for (const f of result.docs) state.docs[f.docId] = { ...(state.docs[f.docId] || {}), console: f };
+    for (const g of result.gone) {
+      const old = state.docs[g.docId]?.console;
+      if (old) state.docs[g.docId].console = { ...old, gone: { status: g.status, since: old.gone?.status === g.status ? old.gone.since : result.collectedAt, checkedAt: result.collectedAt } };
     }
     state.collectedAt = result.collectedAt;
     await save();

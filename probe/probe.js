@@ -6,7 +6,7 @@ import { Theme } from '../kit/js/theme.js';
 import { icon } from '../shared/icons.js';
 import { RULE_STRINGS, alertText } from '../shared/rules-i18n.js';
 import { evaluate, mergePolicy, countBySeverity, SEVERITIES } from '../shared/rules.js';
-import { decodePolicy } from '../shared/policy-url.js';
+import { decodePolicy, policyHash } from '../shared/policy-url.js';
 import { STRINGS } from './strings.js';
 import { collect, parseAccessImport, dateLastAction } from './collect.js';
 import { createPersist, expectedAfterWrite, ficheHash } from './persist.js';
@@ -97,7 +97,10 @@ async function run() {
     }
     const policy = mergePolicy(S.policy || {});
     // La liste des personnes ne se lit pas depuis un widget : la note « p.noPeople » le dit, ce n'est pas une alerte de collecte partielle.
-    S.alerts = evaluate({ ...fiche, missing: (fiche.missing || []).filter(k => k !== 'access') }, policy);
+    // L'empreinte de la politique reçue dans l'adresse : la console voit ainsi les probes dont l'adresse date d'avant un changement des règles.
+    if (S.cfg.mode === 'grist' && S.cfg.policy) fiche.policyHash = policyHash(S.cfg.policy);
+    // `source: 'probe'` : le suivi (probe retirée, silencieuse…) est l'affaire de la console, pas de la probe elle-même.
+    S.alerts = evaluate({ ...fiche, source: 'probe', missing: (fiche.missing || []).filter(k => k !== 'access') }, policy);
     if (S.cfg.mode === 'console' ? S.policy : S.cfg.mode === 'grist') await send();
   } catch (e) {
     S.error = e.message || String(e);

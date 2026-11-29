@@ -2,7 +2,9 @@
 // Même code dans la console (Node) et dans la probe (navigateur) : une alerte dit la même chose aux deux endroits.
 // Une alerte = { rule, severity, params } ; les textes sont dans shared/rules-i18n.js (français et anglais).
 
-import { probeUrl } from './fiche.js';
+import { tracking, probeStatus } from './tracking.js';
+
+export { probeStatus };
 
 export const SEVERITIES = Object.freeze(['critical', 'warn', 'info']);
 
@@ -17,6 +19,13 @@ export const RULE_IDS = Object.freeze([
   'published-form',
   'inactive',
   'probe-removed',
+  'probe-disabled',
+  'probe-silent',
+  'probe-outdated',
+  'doc-gone',
+  'account-lost',
+  'account-role',
+  'account-rules',
   'partial-collect',
 ]);
 
@@ -35,6 +44,8 @@ export const DEFAULT_POLICY = Object.freeze({
   // Adresse du compte de service de la DSI : jamais signalée comme invitée externe.
   dsiAccountEmail: '',
   maxInactiveDays: 180,
+  // Une probe qui n'a rien déposé depuis ce nombre de jours, alors que le document a changé (ou sans collecte pour le dire), est « silencieuse ».
+  probeSilentDays: 14,
   rules: {
     'widget-full-untrusted': { enabled: true, severity: 'critical' },
     'widget-untrusted': { enabled: true, severity: 'warn' },
@@ -46,6 +57,13 @@ export const DEFAULT_POLICY = Object.freeze({
     'published-form': { enabled: true, severity: 'info' },
     'inactive': { enabled: true, severity: 'info' },
     'probe-removed': { enabled: true, severity: 'warn' },
+    'probe-disabled': { enabled: true, severity: 'warn' },
+    'probe-silent': { enabled: true, severity: 'info' },
+    'probe-outdated': { enabled: true, severity: 'info' },
+    'doc-gone': { enabled: true, severity: 'warn' },
+    'account-lost': { enabled: true, severity: 'warn' },
+    'account-role': { enabled: true, severity: 'warn' },
+    'account-rules': { enabled: true, severity: 'critical' },
     'partial-collect': { enabled: true, severity: 'info' },
   },
 });
@@ -86,11 +104,18 @@ export function urlIsUnpinned(url) {
 
 const DAY = 24 * 3600 * 1000;
 
-export function evaluate(fiche, policyIn, now = Date.now()) {
+export function evaluate(fiche, policyIn, now = Date.now(), currentPolicyHash = null) {
   const policy = mergePolicy(policyIn);
   const alerts = [];
   const on = id => policy.rules[id]?.enabled;
   const push = (rule, params = {}) => alerts.push({ rule, severity: policy.rules[rule].severity, docId: fiche.docId, params });
+  const order = s => SEVERITIES.indexOf(s);
+
+  // Un document que la collecte ne voit plus : sa fiche date de la dernière fois où il a été vu, on ne tire d'alertes que du suivi.
+  if (fiche.gone) {
+    trackingAlerts(fiche, policy, now, currentPolicyHash, push, alerts);
+    return alerts.sort((a, b) => order(a.severity) - order(b.severity));
+  }
 
   for (const w of fiche.widgets || []) {
     const trusted = hostMatches(w.host, policy.trustedWidgetHosts);
@@ -140,31 +165,35 @@ export function evaluate(fiche, policyIn, now = Date.now()) {
     if (days > policy.maxInactiveDays) push('inactive', { days });
   }
 
-  if (on('probe-removed')) {
-    const probe = probeStatus(fiche);
-    if (probe.state === 'removed') push('probe-removed', { date: probe.seenAt });
-  }
+  trackingAlerts(fiche, policy, now, currentPolicyHash, push, alerts);
 
   // La liste des personnes est illisible pour le compte d'inventaire par construction (voir docs/decisions.md) : la fiche le dit, ce n'est pas une alerte.
   const unread = (fiche.missing || []).filter(k => k !== 'access');
   if (unread.length && on('partial-collect')) push('partial-collect', { parts: unread.join(', ') });
 
-  const order = s => SEVERITIES.indexOf(s);
   return alerts.sort((a, b) => order(a.severity) - order(b.severity));
 }
 
-// La probe d'un document : « present » (son widget est dans le document, ou seule sa fiche existe), « removed » (elle a déposé une fiche, puis la console a vu le document SANS son widget),
-// « never » (aucune probe vue), « unknown » (pas de liste de widgets lisible). La console ne conclut « retirée » que si sa collecte est plus récente que le dernier dépôt de la probe :
-// une probe posée après la collecte n'est pas encore dans la liste des widgets.
-export function probeStatus(fiche) {
-  const seen = fiche.probe?.collectedAt || (fiche.source === 'probe' ? fiche.collectedAt : null);
-  const widgets = fiche.source === 'probe' ? null : fiche.widgets;
-  const hasWidget = Array.isArray(widgets) && widgets.some(w => w.probe || (w.url && probeUrl(w.url)));
-  if (hasWidget) return { state: 'present', seenAt: seen };
-  if (!seen) return { state: Array.isArray(widgets) ? 'never' : 'unknown', seenAt: null };
-  if (!Array.isArray(widgets)) return { state: 'present', seenAt: seen };
-  const consoleAfter = fiche.collectedAt && Date.parse(fiche.collectedAt) > Date.parse(seen);
-  return { state: consoleAfter ? 'removed' : 'present', seenAt: seen };
+
+// Les alertes du suivi (shared/tracking.js) : document disparu, accès et règles du compte d'inventaire, état de la probe.
+function trackingAlerts(fiche, policy, now, currentPolicyHash, push, alerts) {
+  const on = id => policy.rules[id]?.enabled;
+  const tr = tracking(fiche, policy, now, currentPolicyHash);
+  if (['trash', 'deleted', 'missing'].includes(tr.doc) && on('doc-gone')) push('doc-gone', { variant: tr.doc, date: tr.docSeenAt });
+  if (tr.doc === 'account-lost' && on('account-lost')) push('account-lost', { variant: fiche.gone?.status === 'forbidden' ? 'refused' : 'probe', date: tr.docSeenAt, probeDate: tr.probeSeenAt });
+  if (tr.account?.tooStrong && on('account-role')) {
+    alerts.push({ rule: 'account-role', severity: tr.account.tooStrong === 'owners' ? 'critical' : policy.rules['account-role'].severity, docId: fiche.docId, params: { role: tr.account.tooStrong } });
+  }
+  if (tr.account && tr.account.rules !== 'ok' && on('account-rules')) {
+    const severity = tr.account.rules === 'see-missing' ? 'warn' : policy.rules['account-rules'].severity;
+    alerts.push({ rule: 'account-rules', severity, docId: fiche.docId, params: { variant: tr.account.rules } });
+  }
+  if (tr.probe === 'removed' && on('probe-removed')) push('probe-removed', { date: tr.probeSeenAt });
+  if (tr.probe === 'disabled' && on('probe-disabled')) push('probe-disabled', { access: probeStatus(fiche).widget?.access || 'none' });
+  if (tr.probe === 'silent' && on('probe-silent')) push('probe-silent', { variant: tr.changed ? 'changed' : 'unknown', days: tr.silentDays, date: tr.probeSeenAt });
+  if (tr.probe === 'waiting' && on('probe-silent')) push('probe-silent', { variant: 'never' });
+  if (tr.outdated && on('probe-outdated')) push('probe-outdated', { variant: tr.outdated.variant, version: tr.outdated.version || '' });
+
 }
 
 export function countBySeverity(alerts) {
