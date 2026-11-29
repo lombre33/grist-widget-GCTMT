@@ -66,29 +66,31 @@ Un éditeur qui ouvre la probe voit une collecte partielle : la liste des person
 
 ## 3. Options pour débloquer davantage
 
+Sur le Grist de la DINUM, rien ne s'obtient de l'hébergeur : seules **B, C et E** sont possibles, et toutes tournent hors de Grist. A et D ne valent que pour une autre instance.
+
 | Option | Ce qu'elle ajoute | Où elle tourne | Ce qu'il faut |
 |---|---|---|---|
-| **A. Collecte par formule** (`REQUEST`) | les documents sans probe, relus à chaque ouverture de la console | **dans Grist** : une formule du document de la DSI appelle l'API depuis le serveur Grist | que l'hébergeur ait activé `REQUEST` (coupée par défaut) ; la clé du compte dans le document de la DSI, lisible des seuls propriétaires (exception à S6) |
+| A. Collecte par formule (`REQUEST`) | les documents sans probe, relus à chaque ouverture de la console | dans Grist : une formule du document de la DSI appelle l'API depuis le serveur Grist | que l'hébergeur ait activé `REQUEST`. **Impossible à la DINUM** (coupée, constaté) ; pour une autre instance seulement |
 | **B. Collecteur planifié** | la même chose, toutes les heures, sans que personne n'ouvre rien ; la probe retirée | hors Grist (GitHub Actions, cron) | une machine ou un dépôt privé ; la clé en secret |
 | **C. Écoute en direct** | qui change la structure, les règles ou les partages, à la seconde | hors Grist (une machine allumée en permanence) | la clé ; quelques documents seulement |
-| **D. Pages servies sous le domaine de Grist** | la liste des personnes lue seule par la probe ; la collecte avec clé depuis le navigateur | dans Grist | un hébergement accordé par l'hébergeur (`*.numerique.gouv.fr` pour la DINUM) |
+| D. Pages servies sous le domaine de Grist | la liste des personnes lue seule par la probe ; la collecte avec clé depuis le navigateur | dans Grist | un hébergement accordé par l'hébergeur. **Impossible à la DINUM** ; pour une autre instance seulement |
 | E. Console avec son serveur | une console hors de Grist | hors Grist | un serveur Node |
 
-Pourquoi la clé ne peut pas servir depuis le widget : Grist refuse volontairement les appels portant une clé (en-tête `Authorization`) ou un cookie quand ils viennent d'un autre site que le sien (message « Blocage d'une requête multiorigine » dans la console du navigateur). Une console servie par GitHub Pages ne peut donc pas lancer la collecte avec la clé, sauf par A ou D.
+Pourquoi la clé ne peut pas servir depuis le widget : Grist refuse volontairement les appels portant une clé (en-tête `Authorization`) ou un cookie quand ils viennent d'un autre site que le sien (message « Blocage d'une requête multiorigine » dans la console du navigateur). Une console servie par GitHub Pages ne peut donc pas lancer la collecte avec la clé, sauf par A ou D (impossibles à la DINUM).
 
-### Le compte d'inventaire (options A à C)
+### Le compte d'inventaire (options B et C à la DINUM)
 
 Invitez-le en **Lecteur**, jamais en propriétaire ni éditeur (un propriétaire contourne les règles). De préférence un **compte de service natif** de Grist : pas de boîte aux lettres, une clé qui expire, rattaché à l'agent de la DSI qui le crée. Sur le Grist de la DINUM, il se crée **depuis l'interface de Grist** (un menu le propose). Ailleurs, si l'instance a la route (`GRIST_ENABLE_SERVICE_ACCOUNTS`) sans l'écran : `GRIST_URL=https://<hôte> GRIST_USER_KEY=<votre clé API> npm run service-account`. Sur une instance sans comptes natifs : un compte classique (par exemple `inventaire@dsi.gouv.fr`) et sa clé API.
 
 Son adresse (`…@serviceaccounts.invalid` pour un compte natif) va dans la vue « Règles de sécurité » de la console : la probe la reçoit dans son adresse et pose les règles qui l'aveuglent. Sa clé ne va **jamais** dans un document, sauf l'exception de l'option A : en secret du collecteur (B, C), ou saisie dans la console le temps d'une session (D). Une version d'avant 0.8 la gardait dans `Reglages` : la console le signale et propose de l'effacer.
 
-### A. Collecte par formule (dans Grist)
+### A. Collecte par formule (dans Grist, impossible à la DINUM)
 
 Grist a une fonction de formule, `REQUEST()`, qui fait un appel web **depuis le serveur Grist**, pas depuis le navigateur : le blocage décrit plus haut ne s'applique pas. Une formule du document de la DSI peut donc lire l'API avec la clé du compte d'inventaire. Essayé sur un vrai Grist (`node test/explore-grist-natif.mjs`) : elle lit la fiche du document, ses règles, ses tables et ses accès, et toujours aucune ligne de donnée (le compte reste aveuglé) ; changer une cellule relance la lecture.
 
-Vérifier que votre instance l'a activée : dans n'importe quel document, une colonne de formule `REQUEST("https://<votre Grist>/status").text`. « Grist server … is alive » : activée. `#HTTPError` (« REQUEST is not enabled ») : coupée ; c'est un réglage de l'hébergeur (`GRIST_ENABLE_REQUEST_FUNCTION`). **Sur le Grist de la DINUM, elle est coupée** (constaté le 29/11/2026) : l'option est à demander à la DINUM.
+Vérifier que votre instance l'a activée : dans n'importe quel document, une colonne de formule `REQUEST("https://<votre Grist>/status").text`. « Grist server … is alive » : activée. `#HTTPError` (« REQUEST is not enabled ») : coupée ; c'est un réglage de l'hébergeur (`GRIST_ENABLE_REQUEST_FUNCTION`). **Sur le Grist de la DINUM, elle est coupée** (constaté le 29/11/2026) : l'option n'y existe pas.
 
-Précautions, si elle est activée : la clé vit dans le document de la DSI (exception à la consigne S6), dans une table que seuls les propriétaires lisent ; la modification de la structure (donc des formules) est réservée aux propriétaires ; la formule n'appelle que les routes de lecture de la collecte, sur l'hôte de l'instance, jamais `/api/profile/apikey` (qui rend la clé). Dans la console, le fond est prêt et essayé dans un vrai widget (`node test/real-formula.mjs`) : installation (tables, règles, clé), test, collecte, retrait. L'écran pour l'activer viendra si l'instance a `REQUEST`.
+Précautions, si elle est activée : la clé vit dans le document de la DSI (exception à la consigne S6), dans une table que seuls les propriétaires lisent ; la modification de la structure (donc des formules) est réservée aux propriétaires ; la formule n'appelle que les routes de lecture de la collecte, sur l'hôte de l'instance, jamais `/api/profile/apikey` (qui rend la clé). Dans la console, le fond est prêt et essayé dans un vrai widget (`node test/real-formula.mjs`) : installation (tables, règles, clé), test, collecte, retrait. Pas d'écran : à n'ajouter que pour une instance qui a `REQUEST`.
 
 ### B. Le collecteur planifié (hors Grist)
 
@@ -100,9 +102,9 @@ Le collecteur est ce qui permet de **voir qu'une probe a été retirée** : la c
 
 `DSI_DOC_URL=… DSI_DOC_KEY=… GRIST_SERVICE_KEY=… npm run listen` laisse le compte d'inventaire connecté à quelques documents (20 au plus par défaut, ou `--docs id1,id2`), comme le fait l'interface de Grist. Il note **à la seconde qui change la structure, les règles, les pages ou les partages** (table `Evenements`, créée au premier événement), relit aussitôt la fiche du document, et voit tout de suite une mise à la corbeille ou un accès retiré. Les changements de **données** ne lui parviennent pas (Grist les filtre pour un compte aveuglé, constaté). Il faut une machine allumée en permanence (un petit serveur de la DSI, pas GitHub Actions) ; chaque document écouté reste ouvert sur le serveur Grist : réservez-la aux documents sensibles et prévenez l'hébergeur.
 
-### D. Pages servies sous le domaine de Grist
+### D. Pages servies sous le domaine de Grist (impossible à la DINUM)
 
-Servir la console et la probe depuis le même hôte que Grist (un chemin dédié derrière le proxy, ou un sous-domaine du même domaine de base pour un Grist à sous-domaines). Tout marche alors depuis le navigateur : la collecte avec la clé, et la lecture des personnes par la session du propriétaire. Cela ne dépend que de l'hébergeur ; les widgets proposés par le Grist de la DINUM sont aujourd'hui servis depuis `betagouv.github.io`, `gristgouv.github.io` et `grist-plugin.opendatateam.fr`, aucun sous `numerique.gouv.fr`.
+Servir la console et la probe depuis le même hôte que Grist (un chemin dédié derrière le proxy, ou un sous-domaine du même domaine de base pour un Grist à sous-domaines). Tout marche alors depuis le navigateur : la collecte avec la clé, et la lecture des personnes par la session du propriétaire. Cela ne dépend que de l'hébergeur : **impossible à la DINUM**. Pour mémoire, les widgets proposés par le Grist de la DINUM sont aujourd'hui servis depuis `betagouv.github.io`, `gristgouv.github.io` et `grist-plugin.opendatateam.fr`, aucun sous `numerique.gouv.fr`.
 
 ### E. Console avec son serveur (hors Grist)
 

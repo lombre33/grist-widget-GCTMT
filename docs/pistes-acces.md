@@ -35,7 +35,7 @@ Comment c'est vérifié :
 | E. Journal d'audit (flux de l'espace) | le vrai temps réel : suppression, corbeille, changement d'accès, modification, sans donnée | l'édition complète de Grist (payante) à la DINUM | faible | ❌ indisponible (DINUM en `core`) ; à demander à moyen terme |
 | F. Rôle du compte sur l'espace ou l'organisation | voir tous les documents sans invitation | rien | **le compte lit les données** des documents sans règle (testé) ; la liste des personnes reste réduite à lui-même | ❌ à proscrire |
 | G. Compte propriétaire | la liste des personnes | rien | **lit tout** (`download`, `sql`) | ❌ (déjà écarté) |
-| H. Probe ou console servie depuis le domaine de Grist | la liste des personnes par la session de la personne ; la console avec clé dans le navigateur | un hébergement sous `*.numerique.gouv.fr`, donc la DINUM | faible | ⏸ à demander à la DINUM, pas faisable seuls |
+| H. Probe ou console servie depuis le domaine de Grist | la liste des personnes par la session de la personne ; la console avec clé dans le navigateur | un hébergement sous `*.numerique.gouv.fr`, donc la DINUM | faible | ❌ impossible : rien ne s'obtient de la DINUM |
 | I. Proxy de la DSI (petit serveur qui ajoute la clé) | la console avec clé dans le navigateur | un serveur DSI exposé | la clé et l'inventaire concentrés sur un serveur à défendre | ⏸ inutile si B, plus risqué |
 | J. Administrateur de l'instance (SCIM, API admin) | la liste des comptes de toute l'instance (pas qui a accès à quel document) | être administrateur DINUM | élevé | ❌ hors de portée et peu utile |
 | K. Date des modifications par `/snapshots` | la date de la dernière modification | — | — | ❌ refusé au lecteur aveuglé (500 « because of access rules ») |
@@ -82,7 +82,7 @@ Limites : la table d'appairage dit **qui les règles désignent**, pas **qui a a
 2. **B** en horaire plutôt qu'en nuit : c'est la seule façon d'avoir les disparitions et les changements d'accès vite, et ça règle le CORS sans proxy.
 3. **C** dans le guide d'installation : créer le compte d'inventaire comme compte de service natif.
 4. **Personnes, en partiel** : lire dans les règles (par le compte) la table d'appairage et les adresses citées, et ajouter à la probe l'exception « colonne d'adresses seulement » pour que la collecte les relise seule. Garder le copier-coller pour la liste complète.
-5. À demander à la DINUM, sans bloquer : un hébergement des pages sous `numerique.gouv.fr` (liste des personnes) ou, plus tard, le journal d'audit.
+5. ~~À demander à la DINUM~~ : rien ne s'obtient de la DINUM (précisé par Antoine le 29/11) ; l'hébergement sous `numerique.gouv.fr`, le journal d'audit et `REQUEST` sont hors de portée.
 
 Non testé en réel : un vrai compte sur le Grist de la DINUM (tout ce qui demande une connexion), les webhooks et les comptes natifs sur l'instance DINUM, la planification GitHub Actions vers la DINUM (filtrage éventuel des adresses de GitHub).
 
@@ -139,5 +139,5 @@ Pistes refermées en passant : une clé API n'est acceptée que dans l'en-tête 
 ### Recommandation
 
 1. Garder par défaut le chemin 100 % Grist : probe, formulaire, vérification anonyme. C'est ce que la 0.9 fait déjà ; le guide le présente maintenant en premier.
-2. `REQUEST` est coupée à la DINUM : la demander. Le fond de la collecte par formule est prêt et essayé (`console/public/formula-collect.js`, `node test/real-formula.mjs`, y compris dans un vrai widget et avec un éditeur qui tente de lire la clé) ; il ne manque que l'écran. En attendant, le collecteur reste l'option hors Grist.
-3. Sans A ni B, le compte d'inventaire ne sert à rien à la DINUM : la probe pourrait alors ne plus demander de l'inviter.
+2. `REQUEST` est coupée à la DINUM, et rien ne s'obtient de la DINUM : l'option A n'existe pas pour nous. Le fond de la collecte par formule est prêt et essayé (`console/public/formula-collect.js`, `node test/real-formula.mjs`, y compris dans un vrai widget et avec un éditeur qui tente de lire la clé)  ; il reste pour une autre instance, sans écran. À la DINUM, la seule façon d'utiliser le compte est le collecteur, hors Grist.
+3. Sans le collecteur, le compte d'inventaire ne sert à rien à la DINUM : la probe pourrait alors ne plus demander de l'inviter (question posée à Antoine).

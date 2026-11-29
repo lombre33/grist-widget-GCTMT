@@ -26,7 +26,7 @@ La DSI a un **document Grist à elle**. La console y vit comme un widget, ses do
 - **La probe fait la collecte.** Posée dans un document (accès complet), elle lit sa structure, ses widgets et leurs adresses, ses règles d'accès, ses partages et son niveau d'accès public, jamais les données, et **dépose sa fiche dans un formulaire publié du document de la DSI**. Elle montre au propriétaire les alertes de son document.
 - **La console vérifie seule.** Tant qu'elle est ouverte, elle demande toutes les 5 minutes, sans clé, comme un visiteur anonyme, si chaque document connu est public (en lecture ou en écriture) ou supprimé.
 - **Règles de sécurité** : la DSI règle les gravités, les hôtes de widgets de confiance et les domaines internes. La console et la probe évaluent les mêmes règles avec le même code (`shared/rules.js`). La probe reçoit la politique dans son adresse.
-- **Options** (voir le [guide](docs/guide-mise-en-oeuvre.md), section 3) : un compte d'inventaire invité en lecteur et aveuglé par deux règles, pour voir aussi les documents sans probe. Dans Grist, par une formule `REQUEST()` si l'hébergeur l'a activée (coupée à la DINUM) ; sinon hors de Grist, par un collecteur planifié. Plus une écoute en direct et une console avec son propre serveur, toutes deux hors de Grist.
+- **Options** (voir le [guide](docs/guide-mise-en-oeuvre.md), section 3) : un compte d'inventaire invité en lecteur et aveuglé par deux règles, pour voir aussi les documents sans probe. À la DINUM, seulement hors de Grist, par un collecteur planifié (la formule `REQUEST()`, qui le ferait dans Grist, y est coupée). Plus une écoute en direct et une console avec son propre serveur, toutes deux hors de Grist.
 
 ## Essayer en deux minutes
 
